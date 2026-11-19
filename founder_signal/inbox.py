@@ -50,18 +50,93 @@ def resolve_himalaya_bin(bin_name: Optional[str] = None) -> Optional[str]:
             return str(fallback)
     return None
 
-# Optional local transcription for voice notes. Requires pip install
-# openai-whisper (and ffmpeg on the system). When unavailable, audio files
-# are saved to the inbox with a "transcription needed" note.
+# Optional local transcription for voice notes. Uses openai-whisper (local, offline)
+# via ~/.local/bin/whisper CLI or python module, saving Markdown transcripts to
+# Obsidian Vault (~/Documents/Obsidian Vault/Research Navigator/Voice Note Transcripts/)
+# and deduplicating against existing transcripts.
 _whisper_model = None
+
+_DEFAULT_TRANSCRIPTS_DIR = Path.home() / "Documents" / "Obsidian Vault" / "Research Navigator" / "Voice Note Transcripts"
+TRANSCRIPTS_DIR = Path(os.environ.get("FOUNDER_SIGNAL_TRANSCRIPTS_DIR", str(_DEFAULT_TRANSCRIPTS_DIR))).expanduser()
 
 
 def _transcribe_audio(file_path: Path) -> Optional[str]:
-    """Transcribe an audio file with openai-whisper (local, offline).
+    """Transcribe an audio or video file with Whisper (local, GPU-accelerated).
 
-    Returns the transcript text, or None if whisper is not installed or
-    transcription fails.
+    Checks for an existing transcript in ~/Documents/Voice Note Transcripts/ first.
+    If not found, calls the whisper CLI (~/.local/bin/whisper) with GPU and turbo model,
+    saves a clean Markdown transcript, and returns the transcript text.
     """
+    stem = file_path.stem
+    TRANSCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
+    existing_md = TRANSCRIPTS_DIR / f"{stem}.md"
+
+    # 1. Reuse existing transcript if already generated
+    if existing_md.is_file():
+        try:
+            content = existing_md.read_text(encoding="utf-8")
+            if "---" in content:
+                # Strip markdown header
+                body = content.split("---", 1)[1].strip()
+                if body:
+                    return body
+            elif content.strip():
+                return content.strip()
+        except Exception:
+            pass
+
+    # 2. Try whisper CLI (installed via uv tool, GPU-accelerated)
+    # Use 'small' model by default so it fits easily alongside local LLM/Ollama in VRAM
+    whisper_bin = shutil.which("whisper") or str(Path.home() / ".local" / "bin" / "whisper")
+    if os.path.isfile(whisper_bin) and os.access(whisper_bin, os.X_OK):
+        import tempfile
+        model_name = os.environ.get("FOUNDER_SIGNAL_WHISPER_MODEL", "small")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cmd = [
+                whisper_bin,
+                str(file_path),
+                "--model", model_name,
+                "--device", "cuda",
+                "--language", "en",
+                "--output_format", "txt",
+                "--output_dir", tmpdir,
+                "--verbose", "False",
+            ]
+            try:
+                res = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+                # If CUDA OOMs or fails, retry on CPU with base model as fallback
+                if res.returncode != 0 and "OutOfMemoryError" in res.stderr:
+                    cmd_fallback = [
+                        whisper_bin,
+                        str(file_path),
+                        "--model", "base",
+                        "--device", "cpu",
+                        "--language", "en",
+                        "--output_format", "txt",
+                        "--output_dir", tmpdir,
+                        "--verbose", "False",
+                    ]
+                    res = subprocess.run(cmd_fallback, capture_output=True, text=True, timeout=300)
+
+                txt_file = Path(tmpdir) / f"{stem}.txt"
+                if res.returncode == 0 and txt_file.is_file():
+                    text = txt_file.read_text(encoding="utf-8").strip()
+                    if text:
+                        # Save copy in ~/Documents/Voice Note Transcripts/
+                        try:
+                            dur_cmd = ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(file_path)]
+                            dur_res = subprocess.run(dur_cmd, capture_output=True, text=True)
+                            dur_sec = float(dur_res.stdout.strip()) if dur_res.returncode == 0 else 0
+                            mins = f"{int(dur_sec // 60)}:{int(dur_sec % 60):02d}"
+                        except Exception:
+                            mins = "—"
+                        header = f"# {stem}\n\n- **Source:** `{file_path.name}`\n- **Duration:** {mins}\n- **Transcribed:** {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} (whisper {model_name})\n\n---\n\n"
+                        existing_md.write_text(header + text + "\n", encoding="utf-8")
+                        return text
+            except Exception as e:
+                print(f"[founder-signal] whisper CLI error for {file_path.name}: {e}", file=sys.stderr)
+
+    # 3. Fallback to python whisper module if installed in current environment
     global _whisper_model
     try:
         import whisper  # type: ignore
@@ -74,7 +149,11 @@ def _transcribe_audio(file_path: Path) -> Optional[str]:
             return None
     try:
         result = _whisper_model.transcribe(str(file_path))
-        return (result.get("text") or "").strip() or None
+        text = (result.get("text") or "").strip()
+        if text and not existing_md.exists():
+            header = f"# {stem}\n\n- **Source:** `{file_path.name}`\n- **Transcribed:** {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} (whisper base)\n\n---\n\n"
+            existing_md.write_text(header + text + "\n", encoding="utf-8")
+        return text or None
     except Exception:
         return None
 
