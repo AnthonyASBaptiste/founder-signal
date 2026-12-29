@@ -85,15 +85,28 @@ def create_app(config: Config | None = None) -> Flask:
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
     app.config["SESSION_COOKIE_SECURE"] = config.session_cookie_secure
     app.config["PERMANENT_SESSION_LIFETIME"] = 7 * 24 * 60 * 60  # 7 days
+    app.config["FS_API_TOKEN"] = config.fs_api_token
 
     auth.init_app(app)
 
+    @app.errorhandler(404)
+    def not_found_error(error):
+        if request.path.startswith("/api/"):
+            return jsonify({"success": False, "error": "Not found"}), 404
+        return error
+
+    @app.errorhandler(405)
+    def method_not_allowed_error(error):
+        if request.path.startswith("/api/"):
+            return jsonify({"success": False, "error": "Method not allowed"}), 405
+        return error
+
     @app.errorhandler(413)
     def request_entity_too_large(error):
-        flash(
-            f"File too large. Maximum allowed upload size is {config.max_upload_mb} MB.",
-            "error",
-        )
+        msg = f"File too large. Maximum allowed upload size is {config.max_upload_mb} MB."
+        if request.path.startswith("/api/"):
+            return jsonify({"success": False, "error": msg}), 413
+        flash(msg, "error")
         return redirect(url_for("dashboard"))
 
     @app.route("/")
@@ -461,6 +474,7 @@ def create_app(config: Config | None = None) -> Flask:
     # ── Agent / Automation JSON REST API ──────────────────────────────────────
     _VALID_STATUSES = ("open", "done", "waiting", "deferred", "ignore")
     _VALID_DIRECTIONS = ("user_committing", "user_requested", "third_party")
+    _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
     def _serialize_commitment(c: Commitment, sources_map: dict[str, Source]) -> dict:
         data = c.to_dict()
@@ -470,12 +484,28 @@ def create_app(config: Config | None = None) -> Flask:
         data["source_extractor"] = src.extractor if src else None
         return data
 
-    def _validate_iso_date(val: Optional[str]) -> tuple[bool, Optional[str]]:
+    def _opt_str(data: dict, key: str) -> tuple[bool, Optional[str]]:
+        val = data.get(key)
+        if val is None:
+            return True, None
+        if not isinstance(val, str):
+            return False, None
+        cleaned = val.strip()
+        return True, (cleaned or None)
+
+    def _validate_iso_date(val: object) -> tuple[bool, Optional[str]]:
         if val is None or val == "":
             return True, None
+        if not isinstance(val, str):
+            return False, None
+        cleaned = val.strip()
+        if not cleaned:
+            return True, None
+        if not _ISO_DATE_RE.match(cleaned):
+            return False, None
         try:
-            date.fromisoformat(str(val).strip())
-            return True, str(val).strip()
+            date.fromisoformat(cleaned)
+            return True, cleaned
         except ValueError:
             return False, None
 
@@ -487,9 +517,11 @@ def create_app(config: Config | None = None) -> Flask:
             settings = ledger.get_settings()
             days_arg = request.args.get("days")
             try:
-                due_soon_days = int(days_arg) if days_arg else int(settings.get("due_soon_days", config.briefing_coming_up_days or 7))
+                due_soon_days = int(days_arg) if days_arg is not None and days_arg != "" else int(settings.get("due_soon_days", config.briefing_coming_up_days or 7))
             except ValueError:
                 return jsonify({"success": False, "error": "days must be an integer"}), 400
+            if due_soon_days < 0 or due_soon_days > 365:
+                return jsonify({"success": False, "error": "days must be between 0 and 365"}), 400
             briefing = generate_briefing(ledger, coming_up_days=due_soon_days, config=config)
             sources_map = {s.id: s for s in ledger.list_sources()}
             return jsonify({
@@ -557,28 +589,48 @@ def create_app(config: Config | None = None) -> Flask:
             if not isinstance(data, dict):
                 return jsonify({"success": False, "error": "JSON body required"}), 400
 
-            description = (data.get("description") or "").strip()
+            str_fields = {}
+            for field_name in (
+                "description",
+                "status",
+                "direction",
+                "created_by",
+                "source_id",
+                "source_kind",
+                "source_title",
+                "source_body",
+                "owner",
+                "decision",
+                "follow_up",
+                "evidence",
+            ):
+                ok_str, parsed_str = _opt_str(data, field_name)
+                if not ok_str:
+                    return jsonify({"success": False, "error": f"{field_name} must be a string"}), 400
+                str_fields[field_name] = parsed_str
+
+            description = str_fields["description"]
             if not description:
                 return jsonify({"success": False, "error": "description is required"}), 400
 
-            status = (data.get("status") or "open").strip().lower()
+            status = (str_fields["status"] or "open").lower()
             if status not in _VALID_STATUSES:
                 return jsonify({"success": False, "error": f"Invalid status: {status}"}), 400
 
-            direction = data.get("direction")
-            if direction is not None and direction != "":
-                direction = str(direction).strip()
-                if direction not in _VALID_DIRECTIONS:
-                    return jsonify({"success": False, "error": f"Invalid direction: {direction}"}), 400
-            else:
-                direction = None
+            direction = str_fields["direction"]
+            if direction is not None and direction not in _VALID_DIRECTIONS:
+                return jsonify({"success": False, "error": f"Invalid direction: {direction}"}), 400
 
             ok_due, due_date = _validate_iso_date(data.get("due_date"))
             if not ok_due:
                 return jsonify({"success": False, "error": "due_date must be ISO YYYY-MM-DD"}), 400
 
-            actor = (data.get("created_by") or getattr(g, "api_actor", None) or "api").strip().lower()
-            source_id = (data.get("source_id") or "").strip()
+            actor = (str_fields["created_by"] or getattr(g, "api_actor", None) or "api").strip().lower() or "api"
+            source_id = str_fields["source_id"] or ""
+            source_kind = str_fields["source_kind"] or "agent"
+            source_title = str_fields["source_title"] or f"Added by {actor}"
+            evidence = str_fields["evidence"] or ""
+            source_body = str_fields["source_body"] or evidence or description
             now = datetime.now(timezone.utc)
 
             if source_id:
@@ -588,9 +640,9 @@ def create_app(config: Config | None = None) -> Flask:
                 else:
                     source = Source(
                         id=source_id,
-                        kind=(data.get("source_kind") or "agent").strip(),
-                        title=(data.get("source_title") or f"Added by {actor}").strip(),
-                        body=(data.get("source_body") or data.get("evidence") or description).strip(),
+                        kind=source_kind,
+                        title=source_title,
+                        body=source_body,
                         received_at=now,
                         created_at=now,
                         extractor=actor,
@@ -600,9 +652,9 @@ def create_app(config: Config | None = None) -> Flask:
                 source_id = f"agent:{actor}:{uuid.uuid4().hex[:12]}"
                 source = Source(
                     id=source_id,
-                    kind=(data.get("source_kind") or "agent").strip(),
-                    title=(data.get("source_title") or f"Added by {actor}").strip(),
-                    body=(data.get("source_body") or data.get("evidence") or description).strip(),
+                    kind=source_kind,
+                    title=source_title,
+                    body=source_body,
                     received_at=now,
                     created_at=now,
                     extractor=actor,
@@ -613,13 +665,13 @@ def create_app(config: Config | None = None) -> Flask:
                 id=uuid.uuid4().hex[:12],
                 source_id=source.id,
                 description=description,
-                owner=(data.get("owner") or "").strip() or None,
+                owner=str_fields["owner"],
                 due_date=due_date,
                 direction=direction,
-                decision=(data.get("decision") or "").strip() or None,
-                follow_up=(data.get("follow_up") or "").strip() or None,
+                decision=str_fields["decision"],
+                follow_up=str_fields["follow_up"],
                 status=status,
-                evidence=(data.get("evidence") or "").strip(),
+                evidence=evidence,
                 created_by=actor,
                 created_at=now,
                 updated_at=now,
@@ -669,36 +721,48 @@ def create_app(config: Config | None = None) -> Flask:
                 if not isinstance(data, dict):
                     return jsonify({"success": False, "error": "JSON body required"}), 400
 
+                for field_name in (
+                    "description",
+                    "owner",
+                    "direction",
+                    "decision",
+                    "follow_up",
+                    "evidence",
+                    "status",
+                ):
+                    if field_name in data:
+                        ok_str, _ = _opt_str(data, field_name)
+                        if not ok_str:
+                            return jsonify({"success": False, "error": f"{field_name} must be a string"}), 400
+
                 if "description" in data:
-                    desc = (data.get("description") or "").strip()
+                    _, desc = _opt_str(data, "description")
                     if not desc:
                         return jsonify({"success": False, "error": "description cannot be empty"}), 400
                     commitment.description = desc
                 if "owner" in data:
-                    commitment.owner = (data.get("owner") or "").strip() or None
+                    _, commitment.owner = _opt_str(data, "owner")
                 if "due_date" in data:
                     ok_due, due_date = _validate_iso_date(data.get("due_date"))
                     if not ok_due:
                         return jsonify({"success": False, "error": "due_date must be ISO YYYY-MM-DD"}), 400
                     commitment.due_date = due_date
                 if "direction" in data:
-                    direction = data.get("direction")
-                    if direction is not None and direction != "":
-                        direction = str(direction).strip()
-                        if direction not in _VALID_DIRECTIONS:
-                            return jsonify({"success": False, "error": f"Invalid direction: {direction}"}), 400
-                        commitment.direction = direction
-                    else:
-                        commitment.direction = None
+                    _, direction = _opt_str(data, "direction")
+                    if direction is not None and direction not in _VALID_DIRECTIONS:
+                        return jsonify({"success": False, "error": f"Invalid direction: {direction}"}), 400
+                    commitment.direction = direction
                 if "decision" in data:
-                    commitment.decision = (data.get("decision") or "").strip() or None
+                    _, commitment.decision = _opt_str(data, "decision")
                 if "follow_up" in data:
-                    commitment.follow_up = (data.get("follow_up") or "").strip() or None
+                    _, commitment.follow_up = _opt_str(data, "follow_up")
                 if "evidence" in data:
-                    commitment.evidence = (data.get("evidence") or "").strip()
+                    _, ev = _opt_str(data, "evidence")
+                    commitment.evidence = ev or ""
                 suggested_rule = None
                 if "status" in data:
-                    new_status = (data.get("status") or "").strip().lower()
+                    _, raw_status = _opt_str(data, "status")
+                    new_status = (raw_status or "").lower()
                     if new_status not in _VALID_STATUSES:
                         return jsonify({"success": False, "error": f"Invalid status: {new_status}"}), 400
                     commitment.status = new_status
@@ -715,7 +779,10 @@ def create_app(config: Config | None = None) -> Flask:
                 })
 
             # DELETE: permanent hard-delete requires explicit confirmation (confirm=true)
-            body = request.get_json(silent=True) or {}
+            raw_body = request.get_json(silent=True)
+            if raw_body is not None and not isinstance(raw_body, dict):
+                return jsonify({"success": False, "error": "JSON body must be an object"}), 400
+            body = raw_body or {}
             confirmed = (
                 (request.args.get("confirm") or "").strip().lower() == "true"
                 or body.get("confirm") is True
@@ -732,8 +799,15 @@ def create_app(config: Config | None = None) -> Flask:
                     "commitment": _serialize_commitment(commitment, sources_map),
                 }), 409
 
-            actor = (body.get("actor") or getattr(g, "api_actor", None) or "api").strip().lower()
-            reason = (body.get("reason") or "hard delete via API").strip()
+            ok_actor, parsed_actor = _opt_str(body, "actor")
+            if not ok_actor:
+                return jsonify({"success": False, "error": "actor must be a string"}), 400
+            ok_reason, parsed_reason = _opt_str(body, "reason")
+            if not ok_reason:
+                return jsonify({"success": False, "error": "reason must be a string"}), 400
+
+            actor = (parsed_actor or getattr(g, "api_actor", None) or "api").strip().lower() or "api"
+            reason = parsed_reason or "hard delete via API"
             deleted_snapshot = _serialize_commitment(commitment, sources_map)
             ledger.delete_commitment(commitment_id)
             ledger.add_processing_log(

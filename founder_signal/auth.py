@@ -117,15 +117,20 @@ def logout():
     return redirect(url_for("auth.login"))
 
 
-def _valid_bearer_token() -> bool:
-    """Validate Authorization: Bearer <token> against FS_API_TOKEN in constant time."""
-    expected = (os.environ.get("FS_API_TOKEN") or "").strip()
+def _expected_api_token(app) -> str:
+    """Resolve the configured API Bearer token from app config or environment."""
+    return (app.config.get("FS_API_TOKEN") or os.environ.get("FS_API_TOKEN") or "").strip()
+
+
+def _valid_bearer_token(expected: str) -> bool:
+    """Validate Authorization: Bearer <token> against expected token in constant time."""
     if not expected:
         return False
-    auth_header = request.headers.get("Authorization", "")
-    if not auth_header.startswith("Bearer "):
+    auth_header = request.headers.get("Authorization", "").strip()
+    parts = auth_header.split(None, 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer":
         return False
-    provided = auth_header[7:].strip()
+    provided = parts[1].strip()
     if not provided:
         return False
     return hmac.compare_digest(provided, expected)
@@ -151,9 +156,10 @@ def init_app(app) -> None:
             return
 
         is_api = request.path.startswith("/api/")
+        expected_token = _expected_api_token(app)
 
         # Bearer token unlocks /api/* endpoints only (never HTML admin pages).
-        if is_api and _valid_bearer_token():
+        if is_api and _valid_bearer_token(expected_token):
             g.api_authenticated = True
             actor = (request.headers.get("X-Actor") or "").strip().lower()
             g.api_actor = actor or "api"
@@ -165,7 +171,7 @@ def init_app(app) -> None:
 
         # When neither admin login nor API token is configured (local dev mode), bypass login.
         has_admin = _admin_user() is not None
-        has_api_token = bool((os.environ.get("FS_API_TOKEN") or "").strip())
+        has_api_token = bool(expected_token)
         if not has_admin and not (is_api and has_api_token):
             return
 
