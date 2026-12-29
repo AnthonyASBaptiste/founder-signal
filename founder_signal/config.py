@@ -56,6 +56,7 @@ class Config:
     flask_secret_key: str = "dev-secret-change-me"
     fs_admin_user: str | None = None
     fs_admin_password: str | None = None
+    fs_api_token: str | None = None
     session_cookie_secure: bool = False
 
     def is_founder_email(self, email: str | None) -> bool:
@@ -126,6 +127,7 @@ class Config:
             flask_secret_key=_getenv("FLASK_SECRET_KEY", "dev-secret-change-me") or "dev-secret-change-me",
             fs_admin_user=_getenv("FS_ADMIN_USER"),
             fs_admin_password=_getenv("FS_ADMIN_PASSWORD"),
+            fs_api_token=_getenv("FS_API_TOKEN"),
             session_cookie_secure=(_getenv("FS_SESSION_COOKIE_SECURE", "false") or "false").lower()
             in ("true", "1", "yes"),
         )

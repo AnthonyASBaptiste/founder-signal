@@ -10,14 +10,15 @@ import os
 import re
 import shutil
 import time
-from datetime import datetime, timezone
+import uuid
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Optional
-from flask import Flask, render_template, request, redirect, url_for, flash
+from flask import Flask, g, jsonify, render_template, request, redirect, url_for, flash
 
 from .config import Config
 from .ledger import open_ledger
-from .models import Commitment, Source
+from .models import Commitment, ProcessingLog, Source
 from .reconciliation import reconcile, build_pending_change
 from .briefing import generate_briefing
 from .notifications import notify_morning_briefing, send_discord_alert
@@ -236,6 +237,24 @@ def create_app(config: Config | None = None) -> Flask:
                     commitment.pending_change = None
                     ledger.update_commitment(commitment)
                     flash("Proposed change rejected.", "info")
+                elif action == "hard_delete":
+                    if request.form.get("confirm_delete") != "yes":
+                        flash("Permanent delete requires confirmation.", "error")
+                        return redirect(url_for("commitment_detail", commitment_id=commitment_id))
+                    ledger.delete_commitment(commitment_id)
+                    ledger.add_processing_log(
+                        ProcessingLog(
+                            id=f"delete:{commitment_id}:{int(time.time())}",
+                            filename=f"hard_delete:{commitment_id}",
+                            kind="audit",
+                            source_id=commitment.source_id,
+                            status="deleted",
+                            commitment_count=0,
+                            error_message=f"Deleted by web UI: {commitment.description[:120]}",
+                        )
+                    )
+                    flash("Item permanently deleted from ledger.", "success")
+                    return redirect(url_for("dashboard"))
                 return redirect(url_for("commitment_detail", commitment_id=commitment_id))
         finally:
             ledger.close()
@@ -436,6 +455,337 @@ def create_app(config: Config | None = None) -> Flask:
                 return {"success": True, "excluded_count": 0}
             flash("Excluded message counter reset to 0.", "info")
             return redirect(url_for("settings_view"))
+        finally:
+            ledger.close()
+
+    # ── Agent / Automation JSON REST API ──────────────────────────────────────
+    _VALID_STATUSES = ("open", "done", "waiting", "deferred", "ignore")
+    _VALID_DIRECTIONS = ("user_committing", "user_requested", "third_party")
+
+    def _serialize_commitment(c: Commitment, sources_map: dict[str, Source]) -> dict:
+        data = c.to_dict()
+        src = sources_map.get(c.source_id)
+        data["source_title"] = src.title if src else None
+        data["source_kind"] = src.kind if src else None
+        data["source_extractor"] = src.extractor if src else None
+        return data
+
+    def _validate_iso_date(val: Optional[str]) -> tuple[bool, Optional[str]]:
+        if val is None or val == "":
+            return True, None
+        try:
+            date.fromisoformat(str(val).strip())
+            return True, str(val).strip()
+        except ValueError:
+            return False, None
+
+    @app.route("/api/briefing", methods=["GET"])
+    def api_briefing():
+        """Return structured morning briefing JSON for agents and automations."""
+        ledger = open_ledger(config)
+        try:
+            settings = ledger.get_settings()
+            days_arg = request.args.get("days")
+            try:
+                due_soon_days = int(days_arg) if days_arg else int(settings.get("due_soon_days", config.briefing_coming_up_days or 7))
+            except ValueError:
+                return jsonify({"success": False, "error": "days must be an integer"}), 400
+            briefing = generate_briefing(ledger, coming_up_days=due_soon_days, config=config)
+            sources_map = {s.id: s for s in ledger.list_sources()}
+            return jsonify({
+                "success": True,
+                "summary": briefing.summary,
+                "generated_at": briefing.generated_at.isoformat(),
+                "coming_up_days": due_soon_days,
+                "counts": {
+                    "do_now": len(briefing.do_now),
+                    "coming_up": len(briefing.coming_up),
+                    "waiting_on": len(briefing.waiting_on),
+                    "needs_clarification": len(briefing.needs_clarification),
+                },
+                "do_now": [_serialize_commitment(c, sources_map) for c in briefing.do_now],
+                "coming_up": [_serialize_commitment(c, sources_map) for c in briefing.coming_up],
+                "waiting_on": [_serialize_commitment(c, sources_map) for c in briefing.waiting_on],
+                "needs_clarification": [_serialize_commitment(c, sources_map) for c in briefing.needs_clarification],
+            })
+        finally:
+            ledger.close()
+
+    @app.route("/api/commitments", methods=["GET", "POST"])
+    def api_commitments():
+        """List commitments (with optional filters) or create a new commitment with provenance."""
+        ledger = open_ledger(config)
+        try:
+            if request.method == "GET":
+                status_filter = (request.args.get("status") or "").strip().lower()
+                if status_filter and status_filter != "all":
+                    if status_filter not in _VALID_STATUSES:
+                        return jsonify({"success": False, "error": f"Invalid status: {status_filter}"}), 400
+                    commitments = ledger.list_commitments(status=status_filter)
+                else:
+                    commitments = ledger.list_commitments()
+
+                sources_map = {s.id: s for s in ledger.list_sources()}
+                created_by_filter = (request.args.get("created_by") or "").strip().lower()
+                owner_filter = (request.args.get("owner") or "").strip().lower()
+                source_kind_filter = (request.args.get("source_kind") or "").strip().lower()
+                q = (request.args.get("q") or "").strip().lower()
+
+                filtered = []
+                for c in commitments:
+                    src = sources_map.get(c.source_id)
+                    if created_by_filter and (c.created_by or "").strip().lower() != created_by_filter:
+                        continue
+                    if owner_filter and owner_filter not in (c.owner or "").strip().lower():
+                        continue
+                    if source_kind_filter and (src.kind.lower() if src else "") != source_kind_filter:
+                        continue
+                    if q:
+                        haystack = f"{c.description} {c.evidence or ''} {c.owner or ''} {src.title if src else ''}".lower()
+                        if q not in haystack:
+                            continue
+                    filtered.append(_serialize_commitment(c, sources_map))
+
+                return jsonify({
+                    "success": True,
+                    "count": len(filtered),
+                    "commitments": filtered,
+                })
+
+            # POST: create a commitment with explicit agent/source provenance
+            data = request.get_json(silent=True)
+            if not isinstance(data, dict):
+                return jsonify({"success": False, "error": "JSON body required"}), 400
+
+            description = (data.get("description") or "").strip()
+            if not description:
+                return jsonify({"success": False, "error": "description is required"}), 400
+
+            status = (data.get("status") or "open").strip().lower()
+            if status not in _VALID_STATUSES:
+                return jsonify({"success": False, "error": f"Invalid status: {status}"}), 400
+
+            direction = data.get("direction")
+            if direction is not None and direction != "":
+                direction = str(direction).strip()
+                if direction not in _VALID_DIRECTIONS:
+                    return jsonify({"success": False, "error": f"Invalid direction: {direction}"}), 400
+            else:
+                direction = None
+
+            ok_due, due_date = _validate_iso_date(data.get("due_date"))
+            if not ok_due:
+                return jsonify({"success": False, "error": "due_date must be ISO YYYY-MM-DD"}), 400
+
+            actor = (data.get("created_by") or getattr(g, "api_actor", None) or "api").strip().lower()
+            source_id = (data.get("source_id") or "").strip()
+            now = datetime.now(timezone.utc)
+
+            if source_id:
+                existing_source = ledger.get_source(source_id)
+                if existing_source:
+                    source = existing_source
+                else:
+                    source = Source(
+                        id=source_id,
+                        kind=(data.get("source_kind") or "agent").strip(),
+                        title=(data.get("source_title") or f"Added by {actor}").strip(),
+                        body=(data.get("source_body") or data.get("evidence") or description).strip(),
+                        received_at=now,
+                        created_at=now,
+                        extractor=actor,
+                    )
+                    ledger.add_source(source)
+            else:
+                source_id = f"agent:{actor}:{uuid.uuid4().hex[:12]}"
+                source = Source(
+                    id=source_id,
+                    kind=(data.get("source_kind") or "agent").strip(),
+                    title=(data.get("source_title") or f"Added by {actor}").strip(),
+                    body=(data.get("source_body") or data.get("evidence") or description).strip(),
+                    received_at=now,
+                    created_at=now,
+                    extractor=actor,
+                )
+                ledger.add_source(source)
+
+            commitment = Commitment(
+                id=uuid.uuid4().hex[:12],
+                source_id=source.id,
+                description=description,
+                owner=(data.get("owner") or "").strip() or None,
+                due_date=due_date,
+                direction=direction,
+                decision=(data.get("decision") or "").strip() or None,
+                follow_up=(data.get("follow_up") or "").strip() or None,
+                status=status,
+                evidence=(data.get("evidence") or "").strip(),
+                created_by=actor,
+                created_at=now,
+                updated_at=now,
+            )
+            ledger.add_commitment(commitment)
+            ledger.add_processing_log(
+                ProcessingLog(
+                    id=f"api-add:{commitment.id}",
+                    filename=source.title,
+                    kind=source.kind,
+                    source_id=source.id,
+                    received_at=now,
+                    processed_at=now,
+                    status="ok",
+                    commitment_count=1,
+                )
+            )
+            return jsonify({
+                "success": True,
+                "commitment": _serialize_commitment(commitment, {source.id: source}),
+                "source": source.to_dict(),
+            }), 201
+        finally:
+            ledger.close()
+
+    @app.route("/api/commitments/<commitment_id>", methods=["GET", "PATCH", "DELETE"])
+    def api_commitment_item(commitment_id):
+        """Get, update, or confirmation-gated hard-delete a single commitment."""
+        ledger = open_ledger(config)
+        try:
+            commitment = ledger.get_commitment(commitment_id)
+            if not commitment:
+                return jsonify({"success": False, "error": "Commitment not found"}), 404
+
+            source = ledger.get_source(commitment.source_id)
+            sources_map = {source.id: source} if source else {}
+
+            if request.method == "GET":
+                return jsonify({
+                    "success": True,
+                    "commitment": _serialize_commitment(commitment, sources_map),
+                    "source": source.to_dict() if source else None,
+                })
+
+            if request.method == "PATCH":
+                data = request.get_json(silent=True)
+                if not isinstance(data, dict):
+                    return jsonify({"success": False, "error": "JSON body required"}), 400
+
+                if "description" in data:
+                    desc = (data.get("description") or "").strip()
+                    if not desc:
+                        return jsonify({"success": False, "error": "description cannot be empty"}), 400
+                    commitment.description = desc
+                if "owner" in data:
+                    commitment.owner = (data.get("owner") or "").strip() or None
+                if "due_date" in data:
+                    ok_due, due_date = _validate_iso_date(data.get("due_date"))
+                    if not ok_due:
+                        return jsonify({"success": False, "error": "due_date must be ISO YYYY-MM-DD"}), 400
+                    commitment.due_date = due_date
+                if "direction" in data:
+                    direction = data.get("direction")
+                    if direction is not None and direction != "":
+                        direction = str(direction).strip()
+                        if direction not in _VALID_DIRECTIONS:
+                            return jsonify({"success": False, "error": f"Invalid direction: {direction}"}), 400
+                        commitment.direction = direction
+                    else:
+                        commitment.direction = None
+                if "decision" in data:
+                    commitment.decision = (data.get("decision") or "").strip() or None
+                if "follow_up" in data:
+                    commitment.follow_up = (data.get("follow_up") or "").strip() or None
+                if "evidence" in data:
+                    commitment.evidence = (data.get("evidence") or "").strip()
+                suggested_rule = None
+                if "status" in data:
+                    new_status = (data.get("status") or "").strip().lower()
+                    if new_status not in _VALID_STATUSES:
+                        return jsonify({"success": False, "error": f"Invalid status: {new_status}"}), 400
+                    commitment.status = new_status
+                    if new_status == "ignore":
+                        sender = _extract_sender_from_source(source)
+                        if sender:
+                            suggested_rule = ledger.record_dismissal(sender, title=source.title if source else None)
+
+                ledger.update_commitment(commitment)
+                return jsonify({
+                    "success": True,
+                    "commitment": _serialize_commitment(commitment, sources_map),
+                    "suggested_rule": suggested_rule,
+                })
+
+            # DELETE: permanent hard-delete requires explicit confirmation (confirm=true)
+            body = request.get_json(silent=True) or {}
+            confirmed = (
+                (request.args.get("confirm") or "").strip().lower() == "true"
+                or body.get("confirm") is True
+            )
+            if not confirmed:
+                return jsonify({
+                    "success": False,
+                    "requires_confirmation": True,
+                    "error": (
+                        "Hard delete permanently removes this item and requires explicit confirmation "
+                        "(pass ?confirm=true or JSON {\"confirm\": true}). For soft removal, update "
+                        "status to 'ignore' or 'done'."
+                    ),
+                    "commitment": _serialize_commitment(commitment, sources_map),
+                }), 409
+
+            actor = (body.get("actor") or getattr(g, "api_actor", None) or "api").strip().lower()
+            reason = (body.get("reason") or "hard delete via API").strip()
+            deleted_snapshot = _serialize_commitment(commitment, sources_map)
+            ledger.delete_commitment(commitment_id)
+            ledger.add_processing_log(
+                ProcessingLog(
+                    id=f"delete:{commitment_id}:{int(time.time())}",
+                    filename=f"hard_delete:{commitment_id}",
+                    kind="audit",
+                    source_id=commitment.source_id,
+                    status="deleted",
+                    commitment_count=0,
+                    error_message=f"Deleted by {actor} ({reason}): {commitment.description[:120]}",
+                )
+            )
+            return jsonify({
+                "success": True,
+                "deleted": True,
+                "id": commitment_id,
+                "deleted_by": actor,
+                "commitment": deleted_snapshot,
+            })
+        finally:
+            ledger.close()
+
+    @app.route("/api/sources", methods=["GET"])
+    def api_sources():
+        """List ingested sources (emails, voice notes, transcripts, agent entries)."""
+        ledger = open_ledger(config)
+        try:
+            kind_filter = (request.args.get("kind") or "").strip().lower()
+            extractor_filter = (request.args.get("extractor") or "").strip().lower()
+            q = (request.args.get("q") or "").strip().lower()
+            try:
+                limit = min(max(int(request.args.get("limit", "50")), 1), 200)
+            except ValueError:
+                return jsonify({"success": False, "error": "limit must be an integer"}), 400
+
+            results = []
+            for s in ledger.list_sources():
+                if kind_filter and (s.kind or "").lower() != kind_filter:
+                    continue
+                if extractor_filter and (s.extractor or "").lower() != extractor_filter:
+                    continue
+                if q and q not in f"{s.title} {s.id}".lower():
+                    continue
+                d = s.to_dict()
+                d["body_preview"] = (s.body or "")[:240]
+                del d["body"]
+                results.append(d)
+                if len(results) >= limit:
+                    break
+
+            return jsonify({"success": True, "count": len(results), "sources": results})
         finally:
             ledger.close()
 

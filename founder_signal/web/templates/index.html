@@ -198,8 +198,8 @@
                 {% if c.pending_change %}<span class="badge badge-proposal">Proposed Change</span>{% endif %}
               </div>
               <div class="evidence-block">
-                <span class="source-chip" title="Source ID: {{ c.source_id }}">
-                  {% if 'email' in c.source_id %}✉️ Email{% elif 'transcript' in c.source_id or 'voice' in c.source_id %}🎙️ Audio{% elif 'doc' in c.source_id or 'pdf' in c.source_id %}📄 Doc{% else %}📄 Source{% endif %}
+                <span class="source-chip" title="Source ID: {{ c.source_id }}{% if c.created_by %} · Added by {{ c.created_by }}{% endif %}">
+                  {% if c.created_by %}🧠 {{ c.created_by|capitalize }}{% elif 'agent:' in c.source_id %}🧠 Agent{% elif 'email' in c.source_id %}✉️ Email{% elif 'transcript' in c.source_id or 'voice' in c.source_id %}🎙️ Audio{% elif 'doc' in c.source_id or 'pdf' in c.source_id %}📄 Doc{% else %}📄 Source{% endif %}
                 </span>
                 {% if c.evidence %}
                 <details class="evidence-disclosure">
@@ -300,8 +300,8 @@
                 {% if c.pending_change %}<span class="badge badge-proposal">Proposed Change</span>{% endif %}
               </div>
               <div class="evidence-block">
-                <span class="source-chip" title="Source ID: {{ c.source_id }}">
-                  {% if 'email' in c.source_id %}✉️ Email{% elif 'transcript' in c.source_id or 'voice' in c.source_id %}🎙️ Audio{% elif 'doc' in c.source_id or 'pdf' in c.source_id %}📄 Doc{% else %}📄 Source{% endif %}
+                <span class="source-chip" title="Source ID: {{ c.source_id }}{% if c.created_by %} · Added by {{ c.created_by }}{% endif %}">
+                  {% if c.created_by %}🧠 {{ c.created_by|capitalize }}{% elif 'agent:' in c.source_id %}🧠 Agent{% elif 'email' in c.source_id %}✉️ Email{% elif 'transcript' in c.source_id or 'voice' in c.source_id %}🎙️ Audio{% elif 'doc' in c.source_id or 'pdf' in c.source_id %}📄 Doc{% else %}📄 Source{% endif %}
                 </span>
                 {% if c.evidence %}
                 <details class="evidence-disclosure">
