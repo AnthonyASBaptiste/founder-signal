@@ -254,10 +254,12 @@ def create_app(config: Config | None = None) -> Flask:
                     if request.form.get("confirm_delete") != "yes":
                         flash("Permanent delete requires confirmation.", "error")
                         return redirect(url_for("commitment_detail", commitment_id=commitment_id))
-                    ledger.delete_commitment(commitment_id)
+                    if not ledger.delete_commitment(commitment_id):
+                        flash("Commitment was already deleted.", "info")
+                        return redirect(url_for("dashboard"))
                     ledger.add_processing_log(
                         ProcessingLog(
-                            id=f"delete:{commitment_id}:{int(time.time())}",
+                            id=f"delete:{commitment_id}:{uuid.uuid4().hex[:8]}",
                             filename=f"hard_delete:{commitment_id}",
                             kind="audit",
                             source_id=commitment.source_id,
@@ -680,7 +682,7 @@ def create_app(config: Config | None = None) -> Flask:
             ledger.add_processing_log(
                 ProcessingLog(
                     id=f"api-add:{commitment.id}",
-                    filename=source.title,
+                    filename=f"api:{source.title}",
                     kind=source.kind,
                     source_id=source.id,
                     received_at=now,
@@ -809,10 +811,11 @@ def create_app(config: Config | None = None) -> Flask:
             actor = (parsed_actor or getattr(g, "api_actor", None) or "api").strip().lower() or "api"
             reason = parsed_reason or "hard delete via API"
             deleted_snapshot = _serialize_commitment(commitment, sources_map)
-            ledger.delete_commitment(commitment_id)
+            if not ledger.delete_commitment(commitment_id):
+                return jsonify({"success": False, "error": "Commitment not found"}), 404
             ledger.add_processing_log(
                 ProcessingLog(
-                    id=f"delete:{commitment_id}:{int(time.time())}",
+                    id=f"delete:{commitment_id}:{uuid.uuid4().hex[:8]}",
                     filename=f"hard_delete:{commitment_id}",
                     kind="audit",
                     source_id=commitment.source_id,

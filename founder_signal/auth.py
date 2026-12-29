@@ -133,7 +133,7 @@ def _valid_bearer_token(expected: str) -> bool:
     provided = parts[1].strip()
     if not provided:
         return False
-    return hmac.compare_digest(provided, expected)
+    return hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
 
 
 def init_app(app) -> None:
@@ -172,7 +172,7 @@ def init_app(app) -> None:
         # When neither admin login nor API token is configured (local dev mode), bypass login.
         has_admin = _admin_user() is not None
         has_api_token = bool(expected_token)
-        if not has_admin and not (is_api and has_api_token):
+        if not has_admin and not has_api_token:
             return
 
         if is_api:
