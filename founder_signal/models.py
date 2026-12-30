@@ -90,6 +90,7 @@ class Commitment:
     evidence: str = ""  # verbatim quote from source
     pending_change: Optional[dict] = None  # pending proposed updates awaiting human review
     created_by: Optional[str] = None  # provenance: e.g. "zara", "founder-signal", "manual"
+    track: Optional[str] = None  # "code" | "non_code" (2-way programming vs non-programming split)
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
@@ -108,6 +109,7 @@ class Commitment:
             "evidence": self.evidence,
             "pending_change": self.pending_change,
             "created_by": self.created_by,
+            "track": self.track,
             "created_at": self.created_at.isoformat(),
             "updated_at": self.updated_at.isoformat(),
         }
@@ -128,6 +130,7 @@ class Commitment:
             evidence=d.get("evidence", ""),
             pending_change=d.get("pending_change"),
             created_by=d.get("created_by"),
+            track=d.get("track"),
             created_at=datetime.fromisoformat(d["created_at"]),
             updated_at=datetime.fromisoformat(d["updated_at"]),
         )

@@ -17,6 +17,7 @@ from typing import Optional
 from flask import Flask, g, jsonify, render_template, request, redirect, url_for, flash
 
 from .config import Config
+from .extraction import classify_track
 from .ledger import open_ledger
 from .models import Commitment, ProcessingLog, Source
 from .reconciliation import reconcile, build_pending_change
@@ -227,6 +228,12 @@ def create_app(config: Config | None = None) -> Flask:
                     st = request.form.get("status")
                     if st in ("open", "in_progress", "done", "waiting", "deferred", "ignore"):
                         commitment.status = st
+                    if "track" in request.form:
+                        raw_track = (request.form.get("track") or "").strip().lower()
+                        if raw_track in ("code", "non_code"):
+                            commitment.track = raw_track
+                        elif raw_track == "":
+                            commitment.track = None
                     commitment.evidence = request.form.get("evidence", commitment.evidence)
                     ledger.update_commitment(commitment)
                     flash("Commitment updated.", "success")
@@ -381,7 +388,14 @@ def create_app(config: Config | None = None) -> Flask:
                 st = data.get("status")
                 if st in ("open", "in_progress", "done", "waiting", "deferred", "ignore"):
                     commitment.status = st
-                    
+
+            if "track" in data:
+                raw_track = (data.get("track") or "").strip().lower()
+                if raw_track in ("code", "non_code"):
+                    commitment.track = raw_track
+                elif raw_track == "":
+                    commitment.track = None
+
             if "evidence" in data:
                 commitment.evidence = data.get("evidence") or ""
                 
@@ -476,6 +490,7 @@ def create_app(config: Config | None = None) -> Flask:
     # ── Agent / Automation JSON REST API ──────────────────────────────────────
     _VALID_STATUSES = ("open", "done", "waiting", "deferred", "ignore")
     _VALID_DIRECTIONS = ("user_committing", "user_requested", "third_party")
+    _VALID_TRACKS = ("code", "non_code")
     _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
     def _serialize_commitment(c: Commitment, sources_map: dict[str, Source]) -> dict:
@@ -526,6 +541,12 @@ def create_app(config: Config | None = None) -> Flask:
                 return jsonify({"success": False, "error": "days must be between 0 and 365"}), 400
             briefing = generate_briefing(ledger, coming_up_days=due_soon_days, config=config)
             sources_map = {s.id: s for s in ledger.list_sources()}
+            active_items = [c for c in ledger.list_commitments() if c.status in ("open", "in_progress")]
+            track_counts = {
+                "code": sum(1 for c in active_items if c.track == "code"),
+                "non_code": sum(1 for c in active_items if c.track == "non_code"),
+                "unassigned": sum(1 for c in active_items if c.track not in _VALID_TRACKS),
+            }
             return jsonify({
                 "success": True,
                 "summary": briefing.summary,
@@ -537,6 +558,7 @@ def create_app(config: Config | None = None) -> Flask:
                     "waiting_on": len(briefing.waiting_on),
                     "needs_clarification": len(briefing.needs_clarification),
                 },
+                "track_counts": track_counts,
                 "do_now": [_serialize_commitment(c, sources_map) for c in briefing.do_now],
                 "coming_up": [_serialize_commitment(c, sources_map) for c in briefing.coming_up],
                 "waiting_on": [_serialize_commitment(c, sources_map) for c in briefing.waiting_on],
@@ -563,6 +585,9 @@ def create_app(config: Config | None = None) -> Flask:
                 created_by_filter = (request.args.get("created_by") or "").strip().lower()
                 owner_filter = (request.args.get("owner") or "").strip().lower()
                 source_kind_filter = (request.args.get("source_kind") or "").strip().lower()
+                track_filter = (request.args.get("track") or "").strip().lower()
+                if track_filter and track_filter not in ("all", "unassigned", *_VALID_TRACKS):
+                    return jsonify({"success": False, "error": f"Invalid track: {track_filter}"}), 400
                 q = (request.args.get("q") or "").strip().lower()
 
                 filtered = []
@@ -574,6 +599,12 @@ def create_app(config: Config | None = None) -> Flask:
                         continue
                     if source_kind_filter and (src.kind.lower() if src else "") != source_kind_filter:
                         continue
+                    if track_filter and track_filter != "all":
+                        if track_filter == "unassigned":
+                            if c.track in _VALID_TRACKS:
+                                continue
+                        elif (c.track or "").strip().lower() != track_filter:
+                            continue
                     if q:
                         haystack = f"{c.description} {c.evidence or ''} {c.owner or ''} {src.title if src else ''}".lower()
                         if q not in haystack:
@@ -596,6 +627,7 @@ def create_app(config: Config | None = None) -> Flask:
                 "description",
                 "status",
                 "direction",
+                "track",
                 "created_by",
                 "source_id",
                 "source_kind",
@@ -622,6 +654,14 @@ def create_app(config: Config | None = None) -> Flask:
             direction = str_fields["direction"]
             if direction is not None and direction not in _VALID_DIRECTIONS:
                 return jsonify({"success": False, "error": f"Invalid direction: {direction}"}), 400
+
+            raw_track = str_fields["track"]
+            if raw_track is not None:
+                track = raw_track.lower()
+                if track not in _VALID_TRACKS:
+                    return jsonify({"success": False, "error": f"Invalid track: {raw_track}"}), 400
+            else:
+                track = classify_track(description, str_fields["evidence"] or "")
 
             ok_due, due_date = _validate_iso_date(data.get("due_date"))
             if not ok_due:
@@ -675,6 +715,7 @@ def create_app(config: Config | None = None) -> Flask:
                 status=status,
                 evidence=evidence,
                 created_by=actor,
+                track=track,
                 created_at=now,
                 updated_at=now,
             )
@@ -727,6 +768,7 @@ def create_app(config: Config | None = None) -> Flask:
                     "description",
                     "owner",
                     "direction",
+                    "track",
                     "decision",
                     "follow_up",
                     "evidence",
@@ -754,6 +796,15 @@ def create_app(config: Config | None = None) -> Flask:
                     if direction is not None and direction not in _VALID_DIRECTIONS:
                         return jsonify({"success": False, "error": f"Invalid direction: {direction}"}), 400
                     commitment.direction = direction
+                if "track" in data:
+                    _, raw_track = _opt_str(data, "track")
+                    if raw_track is None:
+                        commitment.track = None
+                    else:
+                        new_track = raw_track.lower()
+                        if new_track not in _VALID_TRACKS:
+                            return jsonify({"success": False, "error": f"Invalid track: {raw_track}"}), 400
+                        commitment.track = new_track
                 if "decision" in data:
                     _, commitment.decision = _opt_str(data, "decision")
                 if "follow_up" in data:

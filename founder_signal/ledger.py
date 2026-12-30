@@ -252,6 +252,7 @@ class SQLiteLedger(Ledger):
                 evidence TEXT DEFAULT '',
                 pending_change TEXT,
                 created_by TEXT,
+                track TEXT,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 FOREIGN KEY (source_id) REFERENCES sources(id)
@@ -288,6 +289,8 @@ class SQLiteLedger(Ledger):
             cur.execute("ALTER TABLE commitments ADD COLUMN pending_change TEXT")
         if "created_by" not in existing_cols:
             cur.execute("ALTER TABLE commitments ADD COLUMN created_by TEXT")
+        if "track" not in existing_cols:
+            cur.execute("ALTER TABLE commitments ADD COLUMN track TEXT")
 
         cur.execute("PRAGMA table_info(sources)")
         existing_source_cols = {row["name"] for row in cur.fetchall()}
@@ -352,8 +355,8 @@ class SQLiteLedger(Ledger):
         pending_json = json.dumps(commitment.pending_change) if commitment.pending_change else None
         self.conn.execute(
             "INSERT OR REPLACE INTO commitments "
-            "(id, source_id, description, owner, due_date, suggested_due_date, direction, decision, follow_up, status, evidence, pending_change, created_by, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "(id, source_id, description, owner, due_date, suggested_due_date, direction, decision, follow_up, status, evidence, pending_change, created_by, track, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 commitment.id,
                 commitment.source_id,
@@ -368,6 +371,7 @@ class SQLiteLedger(Ledger):
                 commitment.evidence,
                 pending_json,
                 commitment.created_by,
+                commitment.track,
                 commitment.created_at.isoformat(),
                 commitment.updated_at.isoformat(),
             ),
@@ -400,7 +404,7 @@ class SQLiteLedger(Ledger):
         pending_json = json.dumps(commitment.pending_change) if commitment.pending_change else None
         self.conn.execute(
             "UPDATE commitments SET description=?, owner=?, due_date=?, suggested_due_date=?, direction=?, decision=?, "
-            "follow_up=?, status=?, evidence=?, pending_change=?, created_by=?, updated_at=? WHERE id=?",
+            "follow_up=?, status=?, evidence=?, pending_change=?, created_by=?, track=?, updated_at=? WHERE id=?",
             (
                 commitment.description,
                 commitment.owner,
@@ -413,6 +417,7 @@ class SQLiteLedger(Ledger):
                 commitment.evidence,
                 pending_json,
                 commitment.created_by,
+                commitment.track,
                 commitment.updated_at.isoformat(),
                 commitment.id,
             ),
@@ -525,6 +530,7 @@ class SQLiteLedger(Ledger):
             evidence=raw_row.get("evidence") or "",
             pending_change=pending_change,
             created_by=raw_row.get("created_by"),
+            track=raw_row.get("track"),
             created_at=datetime.fromisoformat(raw_row["created_at"]),
             updated_at=datetime.fromisoformat(raw_row["updated_at"]),
         )

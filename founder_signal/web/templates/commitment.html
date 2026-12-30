@@ -10,6 +10,9 @@
       {% if commitment.created_by %}
       <span class="source-chip source-chip-extractor">Added by {{ commitment.created_by }}</span>
       {% endif %}
+      {% if commitment.track %}
+      <span class="source-chip" id="header-track-badge">{% if commitment.track == 'code' %}💻 Code{% else %}🤝 Non-Code{% endif %}</span>
+      {% endif %}
       <span class="badge badge-{{ commitment.status }}" id="header-status-badge">{{ commitment.status }}</span>
     </div>
   </div>
@@ -80,15 +83,27 @@
           </div>
         </div>
 
-        <label for="field-status">Status</label>
-        <select id="field-status" name="status">
-          <option value="open" {% if commitment.status == 'open' %}selected{% endif %}>Open</option>
-          <option value="in_progress" {% if commitment.status == 'in_progress' %}selected{% endif %}>In Progress</option>
-          <option value="done" {% if commitment.status == 'done' %}selected{% endif %}>Done</option>
-          <option value="waiting" {% if commitment.status == 'waiting' %}selected{% endif %}>Waiting</option>
-          <option value="deferred" {% if commitment.status == 'deferred' %}selected{% endif %}>Deferred</option>
-          <option value="ignore" {% if commitment.status == 'ignore' %}selected{% endif %}>Ignore</option>
-        </select>
+        <div class="form-grid-2" style="gap:0.85rem">
+          <div>
+            <label for="field-status">Status</label>
+            <select id="field-status" name="status">
+              <option value="open" {% if commitment.status == 'open' %}selected{% endif %}>Open</option>
+              <option value="in_progress" {% if commitment.status == 'in_progress' %}selected{% endif %}>In Progress</option>
+              <option value="done" {% if commitment.status == 'done' %}selected{% endif %}>Done</option>
+              <option value="waiting" {% if commitment.status == 'waiting' %}selected{% endif %}>Waiting</option>
+              <option value="deferred" {% if commitment.status == 'deferred' %}selected{% endif %}>Deferred</option>
+              <option value="ignore" {% if commitment.status == 'ignore' %}selected{% endif %}>Ignore</option>
+            </select>
+          </div>
+          <div>
+            <label for="field-track">Deliverable track</label>
+            <select id="field-track" name="track">
+              <option value="" {% if not commitment.track %}selected{% endif %}>Unassigned</option>
+              <option value="non_code" {% if commitment.track == 'non_code' %}selected{% endif %}>🤝 Non-Code (Vendors, Ops, Grant, GTM)</option>
+              <option value="code" {% if commitment.track == 'code' %}selected{% endif %}>💻 Code (Programming &amp; Engineering)</option>
+            </select>
+          </div>
+        </div>
 
         <label for="field-evidence">Evidence <span class="label-hint">(verbatim quote from source)</span></label>
         <textarea id="field-evidence" name="evidence" rows="4">{{ commitment.evidence }}</textarea>
@@ -171,6 +186,7 @@
         owner: ownerVal,
         due_date: document.getElementById('field-due-date').value,
         status: document.getElementById('field-status').value,
+        track: document.getElementById('field-track').value,
         evidence: document.getElementById('field-evidence').value
       };
 

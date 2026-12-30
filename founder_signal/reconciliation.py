@@ -149,6 +149,8 @@ def reconcile(ledger: Ledger, new_commitments: list[Commitment],
                 evidence=(
                     f"{ex.evidence}\n\n-- Updated from source '{new_source_title}' --\n{new.evidence}"
                 ),
+                created_by=ex.created_by,
+                track=ex.track or new.track,
                 created_at=ex.created_at,
                 updated_at=ex.updated_at,
             )

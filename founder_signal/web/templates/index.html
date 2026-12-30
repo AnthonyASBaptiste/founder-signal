@@ -3,6 +3,8 @@
 {% block content %}
   {% set open_commitments = commitments|selectattr('status', 'in', ['open', 'in_progress'])|list %}
   {% set in_progress_commitments = commitments|selectattr('status', 'equalto', 'in_progress')|list %}
+  {% set active_non_code = open_commitments|selectattr('track', 'equalto', 'non_code')|list %}
+  {% set active_code = open_commitments|selectattr('track', 'equalto', 'code')|list %}
   {% set open_count = open_commitments|length %}
   {% set do_now_count = do_now|length %}
   {% set clarify_count = briefing.needs_clarification|length %}
@@ -83,6 +85,25 @@
       {% endif %}
     </div>
   </section>
+
+  <!-- Deliverable Track Filter Bar (2-Way Split: Non-Code vs Code) -->
+  <div id="track-filter-bar" role="group" aria-label="Filter deliverables by track" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.75rem; margin-bottom:1.5rem;">
+    <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+      <span style="font-size:0.8rem; font-weight:600; color:var(--color-text-secondary); letter-spacing:0.03em; text-transform:uppercase; margin-right:0.25rem;">Track:</span>
+      <button type="button" class="btn btn-sm track-filter-pill" data-track-filter="all" onclick="setTrackFilter('all')" style="border-radius:9999px; background:var(--color-text); color:#ffffff; border:1px solid var(--color-text);">
+        All Active ({{ open_commitments|length }})
+      </button>
+      <button type="button" class="btn btn-sm btn-outline track-filter-pill" data-track-filter="non_code" onclick="setTrackFilter('non_code')" style="border-radius:9999px;">
+        🤝 Non-Code ({{ active_non_code|length }})
+      </button>
+      <button type="button" class="btn btn-sm btn-outline track-filter-pill" data-track-filter="code" onclick="setTrackFilter('code')" style="border-radius:9999px;">
+        💻 Code ({{ active_code|length }})
+      </button>
+    </div>
+    <span id="track-filter-hint" style="font-size:0.8rem; color:var(--color-text-muted);">
+      Showing all active deliverables
+    </span>
+  </div>
 
   {% if needs_transcription_count and needs_transcription_count > 0 %}
   <div class="alert alert-warning" style="margin-bottom:1.5rem" role="status">
@@ -191,7 +212,7 @@
         </thead>
         <tbody id="do-now-tbody">
           {% for c in do_now %}
-          <tr id="commitment-row-{{ c.id }}" data-status="{{ c.status }}" data-do-now="true" data-needs-clarification="{% if c in briefing.needs_clarification %}true{% else %}false{% endif %}">
+          <tr id="commitment-row-{{ c.id }}" data-status="{{ c.status }}" data-track="{{ c.track or 'unassigned' }}" data-do-now="true" data-needs-clarification="{% if c in briefing.needs_clarification %}true{% else %}false{% endif %}">
             <td>
               <div style="font-weight:600; color:var(--color-text); line-height:1.45; font-size:0.95rem">
                 {{ c.description }}
@@ -201,6 +222,11 @@
                 <span class="source-chip" title="Source ID: {{ c.source_id }}{% if c.created_by %} · Added by {{ c.created_by }}{% endif %}">
                   {% if c.created_by %}🧠 {{ c.created_by|capitalize }}{% elif 'agent:' in c.source_id %}🧠 Agent{% elif 'email' in c.source_id %}✉️ Email{% elif 'transcript' in c.source_id or 'voice' in c.source_id %}🎙️ Audio{% elif 'doc' in c.source_id or 'pdf' in c.source_id %}📄 Doc{% else %}📄 Source{% endif %}
                 </span>
+                {% if c.track == 'code' %}
+                <span class="source-chip track-chip-code" style="background:#eef2ff; color:#3730a3; border-color:#c7d2fe;">💻 Code</span>
+                {% elif c.track == 'non_code' %}
+                <span class="source-chip track-chip-non-code" style="background:#fef3c7; color:#92400e; border-color:#fde68a;">🤝 Non-Code</span>
+                {% endif %}
                 {% if c.evidence %}
                 <details class="evidence-disclosure">
                   <summary><span>“ Source Quote</span></summary>
@@ -293,7 +319,7 @@
         </thead>
         <tbody id="active-tbody">
           {% for c in new_commitments %}
-          <tr id="commitment-row-{{ c.id }}" data-status="{{ c.status }}" data-do-now="false" data-needs-clarification="{% if c in briefing.needs_clarification %}true{% else %}false{% endif %}">
+          <tr id="commitment-row-{{ c.id }}" data-status="{{ c.status }}" data-track="{{ c.track or 'unassigned' }}" data-do-now="false" data-needs-clarification="{% if c in briefing.needs_clarification %}true{% else %}false{% endif %}">
             <td>
               <div style="font-weight:600; color:var(--color-text); line-height:1.45; font-size:0.95rem">
                 {{ c.description }}
@@ -303,6 +329,11 @@
                 <span class="source-chip" title="Source ID: {{ c.source_id }}{% if c.created_by %} · Added by {{ c.created_by }}{% endif %}">
                   {% if c.created_by %}🧠 {{ c.created_by|capitalize }}{% elif 'agent:' in c.source_id %}🧠 Agent{% elif 'email' in c.source_id %}✉️ Email{% elif 'transcript' in c.source_id or 'voice' in c.source_id %}🎙️ Audio{% elif 'doc' in c.source_id or 'pdf' in c.source_id %}📄 Doc{% else %}📄 Source{% endif %}
                 </span>
+                {% if c.track == 'code' %}
+                <span class="source-chip track-chip-code" style="background:#eef2ff; color:#3730a3; border-color:#c7d2fe;">💻 Code</span>
+                {% elif c.track == 'non_code' %}
+                <span class="source-chip track-chip-non-code" style="background:#fef3c7; color:#92400e; border-color:#fde68a;">🤝 Non-Code</span>
+                {% endif %}
                 {% if c.evidence %}
                 <details class="evidence-disclosure">
                   <summary><span>“ Source Quote</span></summary>
@@ -779,6 +810,44 @@
         toast.style.transform = 'translateY(10px)';
         toast.style.opacity = '0';
       }, 3500);
+    }
+
+    function setTrackFilter(track) {
+      const pills = document.querySelectorAll('.track-filter-pill');
+      pills.forEach(pill => {
+        const isActive = pill.getAttribute('data-track-filter') === track;
+        if (isActive) {
+          pill.classList.remove('btn-outline');
+          pill.style.background = 'var(--color-text)';
+          pill.style.color = '#ffffff';
+          pill.style.borderColor = 'var(--color-text)';
+        } else {
+          pill.classList.add('btn-outline');
+          pill.style.background = '';
+          pill.style.color = '';
+          pill.style.borderColor = '';
+        }
+      });
+
+      const rows = document.querySelectorAll('#do-now-tbody tr[data-track], #active-tbody tr[data-track]');
+      let visibleCount = 0;
+      rows.forEach(row => {
+        const rowTrack = row.getAttribute('data-track') || 'unassigned';
+        const show = track === 'all' || rowTrack === track;
+        row.style.display = show ? '' : 'none';
+        if (show) visibleCount += 1;
+      });
+
+      const hint = document.getElementById('track-filter-hint');
+      if (hint) {
+        if (track === 'all') {
+          hint.textContent = 'Showing all active deliverables';
+        } else if (track === 'non_code') {
+          hint.textContent = `Showing ${visibleCount} non-code deliverable(s) (service providers, ops, grant, GTM)`;
+        } else {
+          hint.textContent = `Showing ${visibleCount} code deliverable(s) (programming & engineering)`;
+        }
+      }
     }
   </script>
 {% endblock %}

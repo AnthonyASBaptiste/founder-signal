@@ -1,5 +1,7 @@
 # Founder Signal
 
+> **Version:** `v0.1.0` · **Default Branch:** `develop` · **Production Deploy Branch:** `main` (Render)
+
 A specialist agent for founders who receive more information, requests, and opportunities than they have time to process.
 
 Founder Signal is a **commitment extraction and reconciliation workflow** — not a dashboard wrapped around an LLM. You drop in source material (email text, voice-note transcripts, meeting transcripts), the Founder Signal skill extracts commitments/deadlines/owners/decisions/follow-ups, reconciles them against a persistent commitment ledger, and emits a tiny action briefing:
@@ -129,10 +131,44 @@ Edit the --accounts list in the service file or override via CLI args.
 
 The web UI lets you:
 - View the commitment ledger and morning briefing.
+- Filter active deliverables using the **2-Way Deliverable Track** pills (**All Active · 🤝 Non-Code · 💻 Code**) so service-provider follow-ups, vendor quotes, legal/grant admin, and GTM tasks don't get buried under programming work.
 - Ingest new source material via the type-specific form.
-- Open each commitment to review/edit its description, owner, due date, status, and verbatim evidence.
-- Mark commitments as done / ignore / reopen (ignored items are hidden from open views).
+- Open each commitment to review/edit its description, owner, due date, status, deliverable track (`non_code` / `code`), and verbatim evidence.
+- Mark commitments as `in_progress` / `done` / `ignore` / `waiting` / `deferred` / reopen (ignored items are hidden from open views).
 - Confirm proposed changes (nothing is applied without your action).
+
+## Deliverable Track Split (2-Way: `non_code` vs `code`)
+
+Every commitment supports a `track` field (`"non_code"` or `"code"`):
+- **`non_code`** — service provider liaison, vendor quotes/invoices, legal/incorporation, grants, design briefs, customer/founder outreach, meetings, and operational follow-ups.
+- **`code`** — programming, bug fixes, PRs, deployments, APIs, databases, CI/CD, and infrastructure work.
+
+During extraction (both LLM and offline rule-based fallback), Founder Signal automatically classifies each commitment's `track`, and you can override it anytime from the Edit Commitment page or via the REST API.
+
+## Agent JSON REST API
+
+Trusted agents and automations can authenticate with `Authorization: Bearer <FS_API_TOKEN>` (configured in `.env`):
+
+| Endpoint | Methods | Purpose |
+|---|---|---|
+| `/api/briefing` | `GET` | Structured morning briefing (`do_now`, `coming_up`, `waiting_on`, `needs_clarification`) plus `track_counts` (`code`, `non_code`, `unassigned`). |
+| `/api/commitments` | `GET`, `POST` | List commitments (filter by `status`, `track=code\|non_code\|unassigned`, `owner`, `created_by`, `source_kind`, `q`) or create a commitment with explicit `created_by` provenance and optional `track` (auto-classified if omitted). |
+| `/api/commitments/<id>` | `GET`, `PATCH`, `DELETE` | Inspect, update (including `track`, `status`, `owner`, `due_date`), or confirmation-gated hard-delete (`?confirm=true`). |
+| `/api/sources` | `GET` | List ingested sources. |
+
+## Branching & Release Workflow
+
+Founder Signal follows the same `develop` → `main` release discipline as Research Navigator so merging routine PRs does **not** trigger Render production rebuilds:
+
+- **Default Branch (`develop`):** All feature, fix, and agent PRs (`ab-<type>-<short-description>`) target `develop`.
+- **Production Branch (`main`):** Reserved strictly for tagged releases. `render.yaml` is pinned to `branch: main`.
+- **Cutting a Release:** From a clean `develop` branch, run:
+  ```bash
+  python scripts/release.py patch   # or minor / major (supports --dry-run)
+  git push origin develop --follow-tags
+  git checkout main && git merge --ff-only develop && git push origin main
+  ```
+  The release script bumps `__version__` in `founder_signal/__init__.py`, syncs the version line in `README.md`, updates `CHANGELOG.md`, commits `chore(release): vX.Y.Z`, and creates annotated tag `vX.Y.Z`.
 
 ## Configuration (.env)
 
