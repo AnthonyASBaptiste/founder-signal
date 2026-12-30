@@ -31,6 +31,7 @@ class ExtractedCommitment:
     due_date: Optional[str] = None  # ISO date string (explicitly stated)
     suggested_due_date: Optional[str] = None  # inferred absolute date when none stated
     direction: Optional[str] = None  # "user_committing" | "user_requested" | "third_party"
+    track: Optional[str] = None  # "code" | "non_code"
     decision: Optional[str] = None
     follow_up: Optional[str] = None
     evidence: str = ""  # verbatim quote from source
@@ -82,10 +83,14 @@ For each commitment, determine the direction:
 - "user_requested" — someone asked the founder to do something
 - "third_party" — someone else committed or was assigned a deliverable to follow up on
 
+For each commitment, classify the deliverable track (2-way split):
+- "code" — software engineering, coding, bug fixes, PRs, deployments, APIs, databases, CI/CD, or infrastructure work
+- "non_code" — everything else: liaising with service providers/vendors, legal/incorporation, invoices/quotes/grants, design briefs, customer/founder outreach, meetings, partnerships, or admin follow-ups
+
 Output structured JSON only, with this exact schema:
 {
   "commitments": [
-    {"description": "short description", "owner": "person name or null", "due_date": "YYYY-MM-DD or null", "direction": "user_committing | user_requested | third_party", "evidence": "verbatim quote from source", "confidence": 0.0-1.0}
+    {"description": "short description", "owner": "person name or null", "due_date": "YYYY-MM-DD or null", "direction": "user_committing | user_requested | third_party", "track": "code | non_code", "evidence": "verbatim quote from source", "confidence": 0.0-1.0}
   ],
   "decisions": ["string"],
   "follow_ups": ["string"],
@@ -93,12 +98,61 @@ Output structured JSON only, with this exact schema:
 }
 
 Rules:
-- commitments must be objects with description, owner, due_date, direction, evidence, confidence fields (not bare strings).
+- commitments must be objects with description, owner, due_date, direction, track, evidence, confidence fields (not bare strings).
 - Convert relative dates to absolute YYYY-MM-DD when possible (e.g. "next Friday" → actual date, "end of week" → Friday of this week, "tomorrow" → tomorrow's date). Use null only when no date can be determined.
 - Never invent an owner; use null when not stated.
 - evidence must be a verbatim quote from the source text.
 - Do not send messages, accept commitments, or mark anything complete. You only propose.
 - Be conservative: extract only what is explicitly stated and actionable."""
+
+
+_CODE_TRACK_PATTERNS = re.compile(
+    r"\b("
+    r"bug|fix(?:es|ing)?|patch|hotfix|pr|pull request|merge|branch|commit|repo|git|"
+    r"deploy(?:ment)?|ci/cd|pipeline|endpoint|api|rest|webhook|sdk|backend|frontend|"
+    r"database|sql|sqlite|postgres|mongodb|migration|schema|refactor|unit test|pytest|"
+    r"playwright|vitest|docker|cloud run|vercel|render\.yaml|middleware|auth|jwt|oauth|"
+    r"pwa|sse|streaming|script|cli|typescript|python|golang|vue|react|codebase"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_NON_CODE_TRACK_PATTERNS = re.compile(
+    r"\b("
+    r"invoice|quote|grant|award letter|service provider|vendor|designer|graphic artist|"
+    r"lawyer|legal|incorporat|contract|agreement|mou|nda|payment provider|bank|rbc|"
+    r"tax|bir|receipt|reconcil|pitch|deck|cohort|recruit|tester|interview|meeting|"
+    r"call|sync|follow[- ]?up|liaise|email|outreach|partner|accelerator|sponsor|"
+    r"budget|pricing|costing|proposal|ip filing|trademark"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def classify_track(description: str, evidence: str = "") -> str:
+    """Classify a commitment into the 2-way deliverable split: 'code' or 'non_code'.
+
+    Defaults to 'non_code' for general founder correspondence unless programming
+    signals outweigh non-programming signals.
+    """
+    text = f"{description or ''} {evidence or ''}".strip()
+    if not text:
+        return "non_code"
+    code_hits = len(_CODE_TRACK_PATTERNS.findall(text))
+    non_code_hits = len(_NON_CODE_TRACK_PATTERNS.findall(text))
+    if code_hits > 0 and code_hits >= non_code_hits:
+        return "code"
+    return "non_code"
+
+
+def _normalize_track(raw_track: Optional[str], description: str = "", evidence: str = "") -> str:
+    if isinstance(raw_track, str):
+        val = raw_track.strip().lower().replace("-", "_").replace(" ", "_")
+        if val in ("code", "engineering", "programming", "dev", "tech"):
+            return "code"
+        if val in ("non_code", "noncode", "ops", "vendor", "admin", "gtm", "business"):
+            return "non_code"
+    return classify_track(description, evidence)
 
 
 def _now_iso() -> str:
@@ -230,19 +284,23 @@ def _parse_llm_json(raw: str) -> ExtractionResult | None:
         if isinstance(c, str):
             commitments.append(ExtractedCommitment(
                 description=c,
+                track=classify_track(c, c),
                 evidence=c,
                 confidence=0.7,
             ))
         elif isinstance(c, dict):
+            desc = c.get("description", "")
+            ev = c.get("evidence", desc)
             commitments.append(ExtractedCommitment(
-                description=c.get("description", ""),
+                description=desc,
                 owner=c.get("owner"),
                 due_date=c.get("due_date"),
                 suggested_due_date=c.get("suggested_due_date"),
                 direction=c.get("direction"),
+                track=_normalize_track(c.get("track"), desc, ev),
                 decision=c.get("decision"),
                 follow_up=c.get("follow_up"),
-                evidence=c.get("evidence", c.get("description", "")),
+                evidence=ev,
                 confidence=float(c.get("confidence", 0.5)),
             ))
     return ExtractionResult(
@@ -500,6 +558,7 @@ def _rule_based_extract(source: Source, config: Optional[Config] = None,
             due_date=due_date,
             suggested_due_date=suggested_due_date,
             direction=direction,
+            track=classify_track(description, line),
             evidence=line,
             confidence=0.6,
         ))
@@ -664,5 +723,6 @@ def to_commitments(result: ExtractionResult, source_id: str) -> list[Commitment]
             follow_up=c.follow_up,
             status="open",
             evidence=c.evidence,
+            track=_normalize_track(c.track, c.description, c.evidence),
         ))
     return commitments

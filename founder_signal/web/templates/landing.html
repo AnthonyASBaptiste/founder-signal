@@ -12,7 +12,11 @@
           Reconcile changes. Never lose track of what you promised.
         </p>
         <div class="hero-actions">
-          <a href="{{ url_for('auth.login') }}" class="btn btn-primary">Sign in to Cockpit</a>
+          {% if auth_enabled %}
+            <a href="{{ url_for('auth.login') }}" class="btn btn-primary">Sign in to Cockpit</a>
+          {% else %}
+            <a href="{{ url_for('dashboard') }}" class="btn btn-primary">Open Cockpit</a>
+          {% endif %}
           <a href="#how-it-works" class="btn btn-outline">How It Works</a>
         </div>
       </div>
@@ -104,7 +108,7 @@
       <h2 class="section-heading">Privacy First</h2>
       <p class="privacy-desc">
         Extraction runs on <strong>your machine</strong> via Ollama. Nothing is sent to a cloud LLM.
-        The Render frontend only reads from your shared MongoDB Atlas database — it never processes raw email content.
+        The hosted web cockpit only reads from your shared MongoDB Atlas database — it never processes raw email content.
       </p>
     </div>
   </section>
@@ -113,8 +117,13 @@
   <section class="landing-cta" aria-label="Get Started">
     <div class="cta-content">
       <h2 class="cta-title">Ready to run your founder cockpit?</h2>
-      <p class="cta-desc">Sign in to access your commitment ledger and start reviewing what needs your attention.</p>
-      <a href="{{ url_for('auth.login') }}" class="btn btn-primary">Sign in</a>
+      {% if auth_enabled %}
+        <p class="cta-desc">Sign in to access your commitment ledger and start reviewing what needs your attention.</p>
+        <a href="{{ url_for('auth.login') }}" class="btn btn-primary">Sign in</a>
+      {% else %}
+        <p class="cta-desc">Open your commitment ledger and start reviewing what needs your attention.</p>
+        <a href="{{ url_for('dashboard') }}" class="btn btn-primary">Open Cockpit</a>
+      {% endif %}
     </div>
   </section>
 {% endblock %}
