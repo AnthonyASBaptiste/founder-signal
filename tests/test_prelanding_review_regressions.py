@@ -126,7 +126,7 @@ def test_transcribe_audio_does_not_return_stale_transcript_for_different_file_wi
 
         # Pre-existing cached transcript for an older recording.m4a (different content / no matching hash)
         (transcripts_dir / "recording.md").write_text(
-            "# recording\n\n- **Source:** `recording.m4a`\n- **SHA256:** `0000000000000000`\n\n---\n\nOLD STALE TRANSCRIPT\n",
+            "# recording\n\n- **Source:** `recording.m4a`\n- **SHA256:** `deadbeefdeadbeef`\n\n---\n\nOLD STALE TRANSCRIPT\n",
             encoding="utf-8",
         )
 

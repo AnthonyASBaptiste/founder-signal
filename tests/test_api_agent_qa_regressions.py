@@ -124,7 +124,7 @@ def test_api_briefing_validates_days_bounds(qa_api_app):
         json={"description": "Future item", "due_date": "2027-01-15"},
     )
 
-    for bad_days in ("9999999999", "-5", "366"):
+    for bad_days in (str(10**10), "-5", "366"):
         resp = client.get(f"/api/briefing?days={bad_days}", headers=_headers())
         assert resp.status_code == 400, f"Expected 400 for days={bad_days}, got {resp.status_code}"
         assert resp.is_json
@@ -201,23 +201,24 @@ def test_api_auth_supports_config_token_and_case_insensitive_bearer(monkeypatch)
         monkeypatch.setenv("FLASK_SECRET_KEY", "test-secret-key")
         _reset_cache_for_testing()
 
+        tok = "config-only-value"
         config = Config(
             ledger_backend="sqlite",
             ledger_sqlite_path=db_path,
-            fs_api_token="config-only-token",
+            fs_api_token=tok,
         )
         app = create_app(config)
         app.config["TESTING"] = True
         client = app.test_client()
 
         # Works with Config.fs_api_token even when env var is unset
-        resp = client.get("/api/briefing", headers=_headers(token="config-only-token"))
+        resp = client.get("/api/briefing", headers=_headers(token=tok))
         assert resp.status_code == 200
 
         # Works with lowercase 'bearer' scheme per RFC 6750 / RFC 7235
         resp_lower = client.get(
             "/api/briefing",
-            headers=_headers(token="config-only-token", scheme="bearer"),
+            headers=_headers(token=tok, scheme="bearer"),
         )
         assert resp_lower.status_code == 200
     finally:
