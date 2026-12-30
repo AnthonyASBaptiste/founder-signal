@@ -476,14 +476,11 @@ def create_app(config: Config | None = None) -> Flask:
 
     @app.route("/api/settings/reset_excluded", methods=["POST"])
     def api_reset_excluded():
-        """Reset excluded message counter."""
+        """Reset excluded message counter (strict JSON API endpoint)."""
         ledger = open_ledger(config)
         try:
             ledger.reset_excluded_count()
-            if request.is_json or request.headers.get("X-Requested-With") == "XMLHttpRequest":
-                return {"success": True, "excluded_count": 0}
-            flash("Excluded message counter reset to 0.", "info")
-            return redirect(url_for("settings_view"))
+            return jsonify({"success": True, "excluded_count": 0})
         finally:
             ledger.close()
 
