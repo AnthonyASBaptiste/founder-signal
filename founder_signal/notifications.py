@@ -30,8 +30,17 @@ def resolve_hermes_bin() -> Optional[str]:
     return None
 
 
+def _notifications_suppressed() -> bool:
+    """Suppress live Discord/desktop alerts during automated tests or when explicitly disabled."""
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return True
+    return (os.environ.get("FOUNDER_SIGNAL_DISABLE_NOTIFICATIONS") or "").strip().lower() in ("1", "true", "yes")
+
+
 def send_discord_alert(message: str, target: Optional[str] = None) -> bool:
     """Send an alert message to a Discord channel via Hermes."""
+    if _notifications_suppressed():
+        return False
     target = target or os.environ.get("FOUNDER_SIGNAL_DISCORD_TARGET", DEFAULT_DISCORD_TARGET)
     hermes = resolve_hermes_bin()
     if not hermes:
@@ -56,6 +65,8 @@ def send_discord_alert(message: str, target: Optional[str] = None) -> bool:
 
 def send_desktop_notification(title: str, message: str, urgency: str = "normal") -> bool:
     """Send a native Linux desktop notification with sound chime."""
+    if _notifications_suppressed():
+        return False
     env = os.environ.copy()
     env["DISPLAY"] = env.get("DISPLAY", ":0")
     env["WAYLAND_DISPLAY"] = env.get("WAYLAND_DISPLAY", "wayland-0")

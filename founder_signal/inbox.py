@@ -11,8 +11,10 @@ tasks complete without confirmation.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -60,37 +62,94 @@ _DEFAULT_TRANSCRIPTS_DIR = Path.home() / "Documents" / "Obsidian Vault" / "Resea
 TRANSCRIPTS_DIR = Path(os.environ.get("FOUNDER_SIGNAL_TRANSCRIPTS_DIR", str(_DEFAULT_TRANSCRIPTS_DIR))).expanduser()
 
 
-def _transcribe_audio(file_path: Path) -> Optional[str]:
-    """Transcribe an audio or video file with Whisper (local, GPU-accelerated).
+def _resolve_transcripts_dir() -> Path:
+    env_dir = os.environ.get("FOUNDER_SIGNAL_TRANSCRIPTS_DIR")
+    if env_dir:
+        return Path(env_dir).expanduser()
+    return TRANSCRIPTS_DIR
 
-    Checks for an existing transcript in ~/Documents/Voice Note Transcripts/ first.
-    If not found, calls the whisper CLI (~/.local/bin/whisper) with GPU and turbo model,
-    saves a clean Markdown transcript, and returns the transcript text.
+
+def _file_sha256(file_path: Path) -> str:
+    h = hashlib.sha256()
+    with file_path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _extract_transcript_body(content: str) -> str:
+    # Strip line-anchored YAML frontmatter (---\n...\n---) if present, then strip our metadata header separator.
+    stripped = re.sub(r"\A---\r?\n.*?\r?\n---(?:\r?\n|\Z)", "", content, count=1, flags=re.DOTALL).strip()
+    if "\n---\n" in stripped:
+        return stripped.split("\n---\n", 1)[1].strip()
+    if "\r\n---\r\n" in stripped:
+        return stripped.split("\r\n---\r\n", 1)[1].strip()
+    return stripped.strip()
+
+
+def _save_transcript_markdown(
+    transcripts_dir: Path,
+    stem: str,
+    file_path: Path,
+    file_hash: str,
+    text: str,
+    model_label: str,
+    mins: Optional[str] = None,
+) -> None:
+    try:
+        transcripts_dir.mkdir(parents=True, exist_ok=True)
+        primary_md = transcripts_dir / f"{stem}.md"
+        target_md = primary_md
+        if primary_md.is_file():
+            existing = primary_md.read_text(encoding="utf-8", errors="replace")
+            if f"**SHA256:** `{file_hash}`" not in existing:
+                target_md = transcripts_dir / f"{stem}-{file_hash[:8]}.md"
+        dur_line = f"- **Duration:** {mins}\n" if mins is not None else ""
+        header = (
+            f"# {stem}\n\n"
+            f"- **Source:** `{file_path.name}`\n"
+            f"- **SHA256:** `{file_hash}`\n"
+            f"{dur_line}"
+            f"- **Transcribed:** {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} (whisper {model_label})\n\n"
+            f"---\n\n"
+        )
+        target_md.write_text(header + text + "\n", encoding="utf-8")
+    except OSError as exc:
+        print(f"[founder-signal] could not save transcript markdown for {file_path.name}: {exc}", file=sys.stderr)
+
+
+def _transcribe_audio(file_path: Path) -> Optional[str]:
+    """Transcribe an audio or video file with Whisper (local, GPU-accelerated with CPU fallback).
+
+    Reuses a cached Markdown transcript only when the audio file's SHA-256 matches,
+    preventing collisions across recordings with the same filename stem.
     """
     stem = file_path.stem
-    TRANSCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
-    existing_md = TRANSCRIPTS_DIR / f"{stem}.md"
+    transcripts_dir = _resolve_transcripts_dir()
+    file_hash = _file_sha256(file_path)
 
-    # 1. Reuse existing transcript if already generated
-    if existing_md.is_file():
+    # 1. Reuse existing transcript only if its recorded SHA-256 matches this audio file
+    for candidate_md in (
+        transcripts_dir / f"{stem}.md",
+        transcripts_dir / f"{stem}-{file_hash[:8]}.md",
+    ):
         try:
-            content = existing_md.read_text(encoding="utf-8")
-            if "---" in content:
-                # Strip markdown header
-                body = content.split("---", 1)[1].strip()
-                if body:
-                    return body
-            elif content.strip():
-                return content.strip()
-        except Exception:
+            if candidate_md.is_file():
+                content = candidate_md.read_text(encoding="utf-8", errors="replace")
+                if f"**SHA256:** `{file_hash}`" in content:
+                    body = _extract_transcript_body(content)
+                    if body:
+                        return body
+        except (OSError, UnicodeDecodeError):
             pass
 
-    # 2. Try whisper CLI (installed via uv tool, GPU-accelerated)
+    # 2. Try whisper CLI (installed via uv tool, GPU-accelerated with CPU fallback)
     # Use 'small' model by default so it fits easily alongside local LLM/Ollama in VRAM
     whisper_bin = shutil.which("whisper") or str(Path.home() / ".local" / "bin" / "whisper")
     if os.path.isfile(whisper_bin) and os.access(whisper_bin, os.X_OK):
         import tempfile
         model_name = os.environ.get("FOUNDER_SIGNAL_WHISPER_MODEL", "small")
+        used_model = model_name
         with tempfile.TemporaryDirectory() as tmpdir:
             cmd = [
                 whisper_bin,
@@ -104,8 +163,9 @@ def _transcribe_audio(file_path: Path) -> Optional[str]:
             ]
             try:
                 res = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
-                # If CUDA OOMs or fails, retry on CPU with base model as fallback
-                if res.returncode != 0 and "OutOfMemoryError" in res.stderr:
+                # If CUDA is unavailable, OOMs, or fails for any reason, retry on CPU with base model
+                if res.returncode != 0:
+                    used_model = "base"
                     cmd_fallback = [
                         whisper_bin,
                         str(file_path),
@@ -117,21 +177,24 @@ def _transcribe_audio(file_path: Path) -> Optional[str]:
                         "--verbose", "False",
                     ]
                     res = subprocess.run(cmd_fallback, capture_output=True, text=True, timeout=300)
+                    if res.returncode != 0 and res.stderr:
+                        print(
+                            f"[founder-signal] whisper CLI failed for {file_path.name}: {res.stderr.strip()[:300]}",
+                            file=sys.stderr,
+                        )
 
                 txt_file = Path(tmpdir) / f"{stem}.txt"
                 if res.returncode == 0 and txt_file.is_file():
                     text = txt_file.read_text(encoding="utf-8").strip()
                     if text:
-                        # Save copy in ~/Documents/Voice Note Transcripts/
                         try:
                             dur_cmd = ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(file_path)]
-                            dur_res = subprocess.run(dur_cmd, capture_output=True, text=True)
+                            dur_res = subprocess.run(dur_cmd, capture_output=True, text=True, timeout=15)
                             dur_sec = float(dur_res.stdout.strip()) if dur_res.returncode == 0 else 0
                             mins = f"{int(dur_sec // 60)}:{int(dur_sec % 60):02d}"
                         except Exception:
                             mins = "—"
-                        header = f"# {stem}\n\n- **Source:** `{file_path.name}`\n- **Duration:** {mins}\n- **Transcribed:** {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} (whisper {model_name})\n\n---\n\n"
-                        existing_md.write_text(header + text + "\n", encoding="utf-8")
+                        _save_transcript_markdown(transcripts_dir, stem, file_path, file_hash, text, used_model, mins=mins)
                         return text
             except Exception as e:
                 print(f"[founder-signal] whisper CLI error for {file_path.name}: {e}", file=sys.stderr)
@@ -150,9 +213,8 @@ def _transcribe_audio(file_path: Path) -> Optional[str]:
     try:
         result = _whisper_model.transcribe(str(file_path))
         text = (result.get("text") or "").strip()
-        if text and not existing_md.exists():
-            header = f"# {stem}\n\n- **Source:** `{file_path.name}`\n- **Transcribed:** {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} (whisper base)\n\n---\n\n"
-            existing_md.write_text(header + text + "\n", encoding="utf-8")
+        if text:
+            _save_transcript_markdown(transcripts_dir, stem, file_path, file_hash, text, "base")
         return text or None
     except Exception:
         return None

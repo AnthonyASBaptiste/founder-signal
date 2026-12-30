@@ -11,10 +11,11 @@ login gate. Credentials are configured via environment variables:
 
 from __future__ import annotations
 
+import hmac
 import os
 from dataclasses import dataclass
 
-from flask import Blueprint, flash, redirect, render_template, request, session, url_for
+from flask import Blueprint, flash, g, jsonify, redirect, render_template, request, session, url_for
 from flask_login import (
     LoginManager,
     UserMixin,
@@ -116,6 +117,25 @@ def logout():
     return redirect(url_for("auth.login"))
 
 
+def _expected_api_token(app) -> str:
+    """Resolve the configured API Bearer token from app config or environment."""
+    return (app.config.get("FS_API_TOKEN") or os.environ.get("FS_API_TOKEN") or "").strip()
+
+
+def _valid_bearer_token(expected: str) -> bool:
+    """Validate Authorization: Bearer <token> against expected token in constant time."""
+    if not expected:
+        return False
+    auth_header = request.headers.get("Authorization", "").strip()
+    parts = auth_header.split(None, 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return False
+    provided = parts[1].strip()
+    if not provided:
+        return False
+    return hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
+
+
 def init_app(app) -> None:
     """Initialize Flask-Login and register the auth blueprint on the app."""
     login_manager.init_app(app)
@@ -123,6 +143,9 @@ def init_app(app) -> None:
 
     @app.before_request
     def _require_login():
+        g.api_authenticated = False
+        g.api_actor = None
+
         # Allow auth routes, static files, the public landing page, and the error handler.
         if request.endpoint in (
             "auth.login",
@@ -131,8 +154,27 @@ def init_app(app) -> None:
             "index",
         ) or (request.endpoint and request.endpoint.startswith("auth.")):
             return
-        if _admin_user() is None:
-            # When admin credentials are not set in environment (local dev mode), bypass login
+
+        is_api = request.path.startswith("/api/")
+        expected_token = _expected_api_token(app)
+
+        # Bearer token unlocks /api/* endpoints only (never HTML admin pages).
+        if is_api and _valid_bearer_token(expected_token):
+            g.api_authenticated = True
+            actor = (request.headers.get("X-Actor") or "").strip().lower()
+            g.api_actor = actor or "api"
             return
-        if not current_user.is_authenticated:
-            return redirect(url_for("auth.login", next=request.path))
+
+        if current_user.is_authenticated:
+            g.api_actor = "web"
+            return
+
+        # When neither admin login nor API token is configured (local dev mode), bypass login.
+        has_admin = _admin_user() is not None
+        has_api_token = bool(expected_token)
+        if not has_admin and not has_api_token:
+            return
+
+        if is_api:
+            return jsonify({"success": False, "error": "Unauthorized"}), 401
+        return redirect(url_for("auth.login", next=request.path))

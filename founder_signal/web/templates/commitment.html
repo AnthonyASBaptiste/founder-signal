@@ -6,7 +6,12 @@
       <a href="{{ url_for('dashboard') }}" class="btn btn-outline btn-sm">← Back to Cockpit</a>
       <h2 class="section-title" style="margin:0">Edit Commitment</h2>
     </div>
-    <span class="badge badge-{{ commitment.status }}" id="header-status-badge">{{ commitment.status }}</span>
+    <div style="display:flex; align-items:center; gap:0.5rem">
+      {% if commitment.created_by %}
+      <span class="source-chip source-chip-extractor">Added by {{ commitment.created_by }}</span>
+      {% endif %}
+      <span class="badge badge-{{ commitment.status }}" id="header-status-badge">{{ commitment.status }}</span>
+    </div>
   </div>
 
   {% if commitment.pending_change %}
@@ -46,13 +51,13 @@
   </div>
   {% endif %}
 
-  <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap:1.75rem; align-items:start">
+  <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap:1.75rem; align-items:start">
     <div class="card">
       <form method="post">
         <label for="field-description">Description</label>
         <textarea id="field-description" name="description" rows="3" required>{{ commitment.description }}</textarea>
 
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.85rem">
+        <div class="form-grid-2" style="gap:0.85rem">
           <div>
             <label for="field-owner-select">Assignee / Owner</label>
             <select id="field-owner-select" name="owner_select" onchange="toggleCustomOwner(this)">
@@ -97,6 +102,15 @@
           <button type="submit" name="action" value="confirm" class="btn btn-outline">Confirm (No Change)</button>
         </div>
       </form>
+
+      <div style="margin-top:1.5rem; padding-top:1rem; border-top:1px solid var(--color-border); display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.75rem">
+        <span style="font-size:0.82rem; color:var(--color-text-secondary)">Not a real item? Permanently purge it from the ledger.</span>
+        <form method="post" onsubmit="return confirm('Permanently delete this item from the ledger? This cannot be undone.');">
+          <input type="hidden" name="action" value="hard_delete">
+          <input type="hidden" name="confirm_delete" value="yes">
+          <button type="submit" class="btn btn-outline btn-sm" style="color:var(--color-error); border-color:var(--color-error)">Permanently Delete</button>
+        </form>
+      </div>
     </div>
 
     {% if source %}
