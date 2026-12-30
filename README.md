@@ -1,6 +1,6 @@
 # Founder Signal
 
-> **Version:** `v0.1.0` · **Default Branch:** `develop` · **Production Deploy Branch:** `main` (Render)
+> **Version:** `v0.1.0` · **Default Branch:** `develop` · **Production Deploy Branch:** `main` (Vercel / Render)
 
 A specialist agent for founders who receive more information, requests, and opportunities than they have time to process.
 
@@ -152,16 +152,37 @@ Trusted agents and automations can authenticate with `Authorization: Bearer <FS_
 | Endpoint | Methods | Purpose |
 |---|---|---|
 | `/api/briefing` | `GET` | Structured morning briefing (`do_now`, `coming_up`, `waiting_on`, `needs_clarification`) plus `track_counts` (`code`, `non_code`, `unassigned`). |
-| `/api/commitments` | `GET`, `POST` | List commitments (filter by `status`, `track=code\|non_code\|unassigned`, `owner`, `created_by`, `source_kind`, `q`) or create a commitment with explicit `created_by` provenance and optional `track` (auto-classified if omitted). |
+| `/api/commitments` | `GET`, `POST` | List commitments (filter by `status`, `track=code\|non_code\|unassigned`, `owner`, `created_by`, `source_kind`, `q`) or create a commitment with explicit `created_by` provenance and optional `track` (auto-classified if omitted). Supports `in_progress` status. |
 | `/api/commitments/<id>` | `GET`, `PATCH`, `DELETE` | Inspect, update (including `track`, `status`, `owner`, `due_date`), or confirmation-gated hard-delete (`?confirm=true`). |
+| `/api/commitments/<id>/track` | `POST` | Fast inline track assignment (`{"track": "non_code" \| "code" \| ""}`). |
+| `/api/commitments/backfill_tracks` | `POST` | Auto-classify all unassigned commitments into `non_code` vs `code` (pass `{"dry_run": true}` to preview). |
 | `/api/sources` | `GET` | List ingested sources. |
+
+## Deploying to Vercel (No Sleep / Instant Wake)
+
+Render's free tier spins down idle web services. Founder Signal's web cockpit and JSON REST API are stateless over **MongoDB Atlas** and deploy cleanly to **Vercel Python Serverless Functions** via [`api/index.py`](api/index.py) and [`vercel.json`](vercel.json):
+
+1. Import `AnthonyASBaptiste/founder-signal` in Vercel (set **Production Branch** to `main`).
+2. `vercel.json` pins `git.deploymentEnabled` to `main: true, develop: false` so routine PR merges to `develop` **never** consume Vercel build minutes.
+3. Configure these Environment Variables in Vercel (Production):
+   - `LEDGER_BACKEND=mongodb`
+   - `MONGODB_URI=<your-atlas-uri>`
+   - `MONGODB_DATABASE=founder_signal`
+   - `FLASK_SECRET_KEY=<strong-random-secret>`
+   - `FS_ADMIN_USER=<username>`
+   - `FS_ADMIN_PASSWORD=<password>`
+   - `FS_API_TOKEN=<bearer-token-for-agents>`
+   - `FOUNDER_SIGNAL_USE_LLM=false` (extraction runs locally via Ollama; Vercel serves the cockpit + API)
+   - *(Note: `FS_SESSION_COOKIE_SECURE` defaults to `true` and `FOUNDER_SIGNAL_INBOX` defaults to `/tmp/founder-signal-inbox` automatically when `VERCEL=1`.)*
+4. Keep local email heartbeat (`himalaya`) and local Whisper/Ollama ingestion running on your workstation via systemd — both write directly to the shared MongoDB Atlas ledger.
 
 ## Branching & Release Workflow
 
-Founder Signal follows the same `develop` → `main` release discipline as Research Navigator so merging routine PRs does **not** trigger Render production rebuilds:
+Founder Signal follows the same `develop` → `main` release discipline as Research Navigator so merging routine PRs does **not** trigger production rebuilds:
 
 - **Default Branch (`develop`):** All feature, fix, and agent PRs (`ab-<type>-<short-description>`) target `develop`.
-- **Production Branch (`main`):** Reserved strictly for tagged releases. `render.yaml` is pinned to `branch: main`.
+- **Production Branch (`main`):** Reserved strictly for tagged releases. Both `vercel.json` (`git.deploymentEnabled`) and `render.yaml` (`branch: main`) only deploy from `main`.
+- **Vercel Build Optimization:** Include `[skip vercel]` in commit messages for minor chores/docs when pushing to `main`.
 - **Cutting a Release:** From a clean `develop` branch, run:
   ```bash
   python scripts/release.py patch   # or minor / major (supports --dry-run)

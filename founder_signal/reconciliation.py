@@ -61,7 +61,21 @@ def _description_similar(a: Commitment, b: Commitment, threshold: float = 0.75) 
 
 
 def _owner_match(a: Commitment, b: Commitment) -> bool:
-    return (a.owner or "").strip().lower() == (b.owner or "").strip().lower()
+    oa = _normalize(a.owner or "")
+    ob = _normalize(b.owner or "")
+    if oa == ob:
+        return True
+    if not oa or not ob:
+        return False
+    # Treat first-name / full-name aliases of the same person (e.g. "Anthony" vs "Anthony Baptiste")
+    # as the same owner so reconciliation doesn't raise false-positive owner reassignment proposals.
+    tokens_a = oa.split()
+    tokens_b = ob.split()
+    if len(tokens_a) == 1 and tokens_a[0] == tokens_b[0]:
+        return True
+    if len(tokens_b) == 1 and tokens_b[0] == tokens_a[0]:
+        return True
+    return False
 
 
 def _due_date_match(a: Commitment, b: Commitment) -> bool:

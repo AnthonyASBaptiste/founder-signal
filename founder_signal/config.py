@@ -6,17 +6,22 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-# Automatically load .env if available
+# Automatically load .env if available (including parent repo root when running inside a git worktree)
 try:
     from dotenv import load_dotenv
-    # Look for .env in current directory and parent directory
-    env_file = Path(".env")
-    if not env_file.exists():
-        env_file = Path(__file__).resolve().parent.parent / ".env"
-    if env_file.exists():
-        load_dotenv(dotenv_path=env_file)
-    else:
-        load_dotenv()
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        repo_root = Path(__file__).resolve().parent.parent
+        candidates = [Path(".env"), repo_root / ".env"]
+        if repo_root.parent.name == ".worktrees":
+            candidates.append(repo_root.parent.parent / ".env")
+        loaded = False
+        for env_file in candidates:
+            if env_file.exists():
+                load_dotenv(dotenv_path=env_file, override=False)
+                loaded = True
+                break
+        if not loaded:
+            load_dotenv(override=False)
 except ImportError:
     pass
 
@@ -113,8 +118,11 @@ class Config:
                 "anthony@research-navigator.ai",
                 "anthony.as.baptiste@gmail.com",
             ),
-            inbox_folder=_getenv("FOUNDER_SIGNAL_INBOX", "~/Downloads/founder-signal-inbox")
-            or "~/Downloads/founder-signal-inbox",
+            inbox_folder=_getenv(
+                "FOUNDER_SIGNAL_INBOX",
+                "/tmp/founder-signal-inbox" if os.environ.get("VERCEL") else "~/Downloads/founder-signal-inbox",
+            )
+            or ("/tmp/founder-signal-inbox" if os.environ.get("VERCEL") else "~/Downloads/founder-signal-inbox"),
             max_upload_mb=int(_getenv("FOUNDER_SIGNAL_MAX_UPLOAD_MB", "25") or 25),
             upload_extensions=_getenv(
                 "FOUNDER_SIGNAL_UPLOAD_EXTENSIONS", "txt,md,mp3,wav,m4a,ogg,aac"
@@ -128,7 +136,10 @@ class Config:
             fs_admin_user=_getenv("FS_ADMIN_USER"),
             fs_admin_password=_getenv("FS_ADMIN_PASSWORD"),
             fs_api_token=_getenv("FS_API_TOKEN"),
-            session_cookie_secure=(_getenv("FS_SESSION_COOKIE_SECURE", "false") or "false").lower()
+            session_cookie_secure=(
+                _getenv("FS_SESSION_COOKIE_SECURE", "true" if os.environ.get("VERCEL") else "false")
+                or ("true" if os.environ.get("VERCEL") else "false")
+            ).lower()
             in ("true", "1", "yes"),
         )
 

@@ -113,7 +113,7 @@ def create_app(config: Config | None = None) -> Flask:
     @app.route("/")
     def index():
         """Public product landing page."""
-        return render_template("landing.html")
+        return render_template("landing.html", auth_enabled=auth.is_auth_enabled())
 
     @app.route("/dashboard")
     def dashboard():
@@ -360,6 +360,59 @@ def create_app(config: Config | None = None) -> Flask:
         finally:
             ledger.close()
 
+    @app.route("/api/commitments/<commitment_id>/track", methods=["POST"])
+    def api_commitment_track(commitment_id):
+        """Asynchronous quick track assignment ('code' | 'non_code' | '') from dashboard."""
+        ledger = open_ledger(config)
+        try:
+            commitment = ledger.get_commitment(commitment_id)
+            if not commitment:
+                return jsonify({"success": False, "error": "Commitment not found"}), 404
+            data = request.get_json(silent=True) or request.form
+            raw_track = (data.get("track") or "").strip().lower()
+            if raw_track == "":
+                commitment.track = None
+            elif raw_track in _VALID_TRACKS:
+                commitment.track = raw_track
+            else:
+                return jsonify({"success": False, "error": f"Invalid track: {raw_track}"}), 400
+            ledger.update_commitment(commitment)
+            return jsonify({
+                "success": True,
+                "id": commitment_id,
+                "track": commitment.track,
+            })
+        finally:
+            ledger.close()
+
+    @app.route("/api/commitments/backfill_tracks", methods=["POST"])
+    def api_backfill_tracks():
+        """Auto-classify all commitments whose track is unassigned (supports dry_run)."""
+        data = request.get_json(silent=True) or {}
+        dry_run = bool(data.get("dry_run"))
+        ledger = open_ledger(config)
+        try:
+            commitments = ledger.list_commitments()
+            counts = {"code": 0, "non_code": 0}
+            updated = 0
+            for c in commitments:
+                if c.track in _VALID_TRACKS:
+                    continue
+                assigned = classify_track(c.description, c.evidence)
+                counts[assigned] += 1
+                updated += 1
+                if not dry_run:
+                    c.track = assigned
+                    ledger.update_commitment(c)
+            return jsonify({
+                "success": True,
+                "dry_run": dry_run,
+                "updated": updated,
+                "counts": counts,
+            })
+        finally:
+            ledger.close()
+
     @app.route("/api/commitments/<commitment_id>/update", methods=["POST"])
     def api_commitment_update(commitment_id):
         """Fast asynchronous update endpoint for edit view."""
@@ -485,7 +538,7 @@ def create_app(config: Config | None = None) -> Flask:
             ledger.close()
 
     # ── Agent / Automation JSON REST API ──────────────────────────────────────
-    _VALID_STATUSES = ("open", "done", "waiting", "deferred", "ignore")
+    _VALID_STATUSES = ("open", "in_progress", "done", "waiting", "deferred", "ignore")
     _VALID_DIRECTIONS = ("user_committing", "user_requested", "third_party")
     _VALID_TRACKS = ("code", "non_code")
     _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")

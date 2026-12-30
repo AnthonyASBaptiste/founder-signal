@@ -134,7 +134,7 @@ def main() -> int:
     _run(["git", "tag", "-a", f"v{new_version}", "-m", f"Release v{new_version}"])
 
     print(f"\nRelease v{new_version} committed and tagged on '{branch}'.")
-    print("Next steps to deploy to Render (production):")
+    print("Next steps to deploy to production (Vercel / Render):")
     print("  git push origin develop --follow-tags")
     print("  git checkout main && git merge --ff-only develop && git push origin main")
     return 0

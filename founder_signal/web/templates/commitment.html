@@ -10,9 +10,7 @@
       {% if commitment.created_by %}
       <span class="source-chip source-chip-extractor">Added by {{ commitment.created_by }}</span>
       {% endif %}
-      {% if commitment.track %}
-      <span class="source-chip" id="header-track-badge">{% if commitment.track == 'code' %}💻 Code{% else %}🤝 Non-Code{% endif %}</span>
-      {% endif %}
+      <span class="source-chip" id="header-track-badge" style="{% if not commitment.track %}display:none;{% endif %}">{% if commitment.track == 'code' %}💻 Code{% elif commitment.track == 'non_code' %}🤝 Non-Code{% endif %}</span>
       <span class="badge badge-{{ commitment.status }}" id="header-status-badge">{{ commitment.status }}</span>
     </div>
   </div>
@@ -207,6 +205,19 @@
           if (badge) {
             badge.className = 'badge badge-' + payload.status;
             badge.textContent = payload.status;
+          }
+          const trackBadge = document.getElementById('header-track-badge');
+          if (trackBadge) {
+            if (payload.track === 'code') {
+              trackBadge.textContent = '💻 Code';
+              trackBadge.style.display = '';
+            } else if (payload.track === 'non_code') {
+              trackBadge.textContent = '🤝 Non-Code';
+              trackBadge.style.display = '';
+            } else {
+              trackBadge.textContent = '';
+              trackBadge.style.display = 'none';
+            }
           }
           if (returnToDashboard) {
             setTimeout(() => {

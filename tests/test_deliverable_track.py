@@ -200,3 +200,132 @@ def test_dashboard_and_edit_ui_render_track_split(tmp_path, monkeypatch):
     )
     assert upd.status_code == 200
     assert upd.get_json()["commitment"]["track"] == "code"
+
+    # Briefing renders track filter bar and item track attribute
+    brief = client.get("/briefing")
+    assert brief.status_code == 200
+    bhtml = brief.get_data(as_text=True)
+    assert 'id="briefing-track-filter-bar"' in bhtml
+    assert 'data-track="code"' in bhtml
+
+
+def test_api_in_progress_inline_track_and_backfill(tmp_path, monkeypatch):
+    from founder_signal import auth
+
+    monkeypatch.setenv("FS_API_TOKEN", "test-secret-token")
+    monkeypatch.delenv("FS_ADMIN_USER", raising=False)
+    monkeypatch.delenv("FS_ADMIN_PASSWORD", raising=False)
+    auth._reset_cache_for_testing()
+
+    cfg = Config(ledger_backend="sqlite", ledger_sqlite_path=str(tmp_path / "qa.db"))
+    ledger = open_ledger(cfg)
+    now = datetime.now(timezone.utc)
+    ledger.add_source(Source(id="s-bf", kind="email", title="Legacy", body="Body", created_at=now))
+    ledger.add_commitment(
+        Commitment(
+            id="legacy-vendor",
+            source_id="s-bf",
+            description="Follow up with graphic artist on invoice and logo quote",
+            owner="Anthony Baptiste",
+            track=None,
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    ledger.add_commitment(
+        Commitment(
+            id="legacy-code",
+            source_id="s-bf",
+            description="Fix backend API bug and deploy migration",
+            owner="Anthony Baptiste",
+            status="in_progress",
+            track=None,
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    ledger.close()
+
+    app = create_app(cfg)
+    client = app.test_client()
+
+    # 1. GET ?status=in_progress works (no longer 400)
+    r_ip = client.get("/api/commitments?status=in_progress", headers=_authed_headers())
+    assert r_ip.status_code == 200
+    assert r_ip.get_json()["count"] == 1
+    assert r_ip.get_json()["commitments"][0]["id"] == "legacy-code"
+
+    # 2. PATCH to in_progress works
+    r_patch_ip = client.patch(
+        "/api/commitments/legacy-vendor",
+        headers=_authed_headers(),
+        json={"status": "in_progress"},
+    )
+    assert r_patch_ip.status_code == 200
+    assert r_patch_ip.get_json()["commitment"]["status"] == "in_progress"
+
+    # 3. Backfill dry_run previews without mutating
+    r_dry = client.post(
+        "/api/commitments/backfill_tracks",
+        headers=_authed_headers(),
+        json={"dry_run": True},
+    )
+    assert r_dry.status_code == 200
+    assert r_dry.get_json()["updated"] == 2
+    assert r_dry.get_json()["counts"] == {"code": 1, "non_code": 1}
+
+    # 4. Backfill real run persists tracks
+    r_bf = client.post(
+        "/api/commitments/backfill_tracks",
+        headers=_authed_headers(),
+        json={},
+    )
+    assert r_bf.status_code == 200
+    assert r_bf.get_json()["updated"] == 2
+
+    # 5. Inline /track toggle endpoint works
+    r_inline = client.post(
+        "/api/commitments/legacy-vendor/track",
+        headers=_authed_headers(),
+        json={"track": "code"},
+    )
+    assert r_inline.status_code == 200
+    assert r_inline.get_json()["track"] == "code"
+
+
+def test_reconciliation_owner_alias_and_unconfigured_login_ux(tmp_path, monkeypatch):
+    from founder_signal import auth
+    from founder_signal.reconciliation import _owner_match
+
+    now = datetime.now(timezone.utc)
+    a = Commitment(id="a", source_id="s1", description="Send headshot", owner="Anthony Baptiste", created_at=now, updated_at=now)
+    b = Commitment(id="b", source_id="s2", description="Send headshot", owner="Anthony", created_at=now, updated_at=now)
+    c = Commitment(id="c", source_id="s3", description="Send headshot", owner="Tishana Simon", created_at=now, updated_at=now)
+    assert _owner_match(a, b) is True
+    assert _owner_match(a, c) is False
+
+    # Unconfigured auth: landing links to /dashboard, /login returns 503 with single error alert
+    monkeypatch.delenv("FS_ADMIN_USER", raising=False)
+    monkeypatch.delenv("FS_ADMIN_PASSWORD", raising=False)
+    monkeypatch.delenv("FS_API_TOKEN", raising=False)
+    auth._reset_cache_for_testing()
+
+    cfg = Config(ledger_backend="sqlite", ledger_sqlite_path=str(tmp_path / "login.db"))
+    app = create_app(cfg)
+    client = app.test_client()
+
+    landing = client.get("/")
+    assert landing.status_code == 200
+    assert "Open Cockpit" in landing.get_data(as_text=True)
+
+    login_post = client.post("/login", data={"username": "u", "password": "p"})
+    assert login_post.status_code == 503
+    login_html = login_post.get_data(as_text=True)
+    assert login_html.count("Authentication is not configured on this server.") == 1
+
+
+def test_vercel_wsgi_entrypoint_imports():
+    from api.index import app as vercel_app
+
+    assert vercel_app is not None
+

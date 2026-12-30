@@ -1,9 +1,21 @@
 {% extends "base.html" %}
 
 {% block content %}
-  <div style="margin-bottom:1.75rem">
+  <div style="margin-bottom:1.25rem">
     <h2 class="page-title">Morning Briefing</h2>
     <p class="page-subtitle">Generated {{ briefing.generated_at.strftime('%Y-%m-%d %H:%M') }} · {{ briefing.summary }}</p>
+  </div>
+
+  <!-- Deliverable Track Filter Bar (2-Way Split) -->
+  <div id="briefing-track-filter-bar" role="group" aria-label="Filter briefing by deliverable track" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.75rem; margin-bottom:1.5rem;">
+    <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+      <span style="font-size:0.8rem; font-weight:600; color:var(--color-text-secondary); letter-spacing:0.03em; text-transform:uppercase; margin-right:0.25rem;">Track:</span>
+      <button type="button" class="btn btn-sm briefing-track-pill" data-track-filter="all" onclick="setBriefingTrackFilter('all')" style="border-radius:9999px; background:var(--color-text); color:#ffffff; border:1px solid var(--color-text);">All</button>
+      <button type="button" class="btn btn-sm btn-outline briefing-track-pill" data-track-filter="non_code" onclick="setBriefingTrackFilter('non_code')" style="border-radius:9999px;">🤝 Non-Code</button>
+      <button type="button" class="btn btn-sm btn-outline briefing-track-pill" data-track-filter="code" onclick="setBriefingTrackFilter('code')" style="border-radius:9999px;">💻 Code</button>
+      <button type="button" class="btn btn-sm btn-outline briefing-track-pill" data-track-filter="unassigned" onclick="setBriefingTrackFilter('unassigned')" style="border-radius:9999px;">❓ Unassigned</button>
+    </div>
+    <span id="briefing-track-hint" style="font-size:0.8rem; color:var(--color-text-muted);">Showing all deliverables</span>
   </div>
 
   {% if not briefing.do_now and not briefing.coming_up and not briefing.waiting_on and not briefing.needs_clarification %}
@@ -30,8 +42,11 @@
       {% if briefing.do_now %}
         <ul class="briefing-list">
           {% for c in briefing.do_now %}
-            <li class="briefing-item">
-              <div class="briefing-item-desc">{{ c.description }}</div>
+            <li class="briefing-item" data-track="{{ c.track or 'unassigned' }}">
+              <div class="briefing-item-desc" title="{{ c.description }}">
+                {{ c.description|truncate(220, False, '…') }}
+                {% if c.track == 'code' %}<span class="source-chip track-chip-code" style="margin-left:0.35rem; background:#eef2ff; color:#3730a3; border-color:#c7d2fe;">💻 Code</span>{% elif c.track == 'non_code' %}<span class="source-chip track-chip-non-code" style="margin-left:0.35rem; background:#fef3c7; color:#92400e; border-color:#fde68a;">🤝 Non-Code</span>{% endif %}
+              </div>
               <div class="briefing-item-meta">
                 <span class="due-pill due-pill-urgent">Due {{ c.due_date or 'today' }}</span>
                 {% if c.owner %} · <span style="font-weight:500">{{ c.owner }}</span>{% endif %}
@@ -40,7 +55,7 @@
                 <div class="evidence-block">
                   <details class="evidence-disclosure">
                     <summary><span>“ Source Quote</span></summary>
-                    <blockquote>{{ c.evidence }}</blockquote>
+                    <blockquote>{{ c.evidence|truncate(450, False, '…') }}</blockquote>
                   </details>
                 </div>
               {% endif %}
@@ -86,8 +101,11 @@
       {% if briefing.coming_up %}
         <ul class="briefing-list">
           {% for c in briefing.coming_up %}
-            <li class="briefing-item">
-              <div class="briefing-item-desc">{{ c.description }}</div>
+            <li class="briefing-item" data-track="{{ c.track or 'unassigned' }}">
+              <div class="briefing-item-desc" title="{{ c.description }}">
+                {{ c.description|truncate(220, False, '…') }}
+                {% if c.track == 'code' %}<span class="source-chip track-chip-code" style="margin-left:0.35rem; background:#eef2ff; color:#3730a3; border-color:#c7d2fe;">💻 Code</span>{% elif c.track == 'non_code' %}<span class="source-chip track-chip-non-code" style="margin-left:0.35rem; background:#fef3c7; color:#92400e; border-color:#fde68a;">🤝 Non-Code</span>{% endif %}
+              </div>
               <div class="briefing-item-meta">
                 <span class="due-pill">Due {{ c.due_date }}</span>
                 {% if c.owner %} · <span style="font-weight:500">{{ c.owner }}</span>{% endif %}
@@ -96,7 +114,7 @@
                 <div class="evidence-block">
                   <details class="evidence-disclosure">
                     <summary><span>“ Source Quote</span></summary>
-                    <blockquote>{{ c.evidence }}</blockquote>
+                    <blockquote>{{ c.evidence|truncate(450, False, '…') }}</blockquote>
                   </details>
                 </div>
               {% endif %}
@@ -142,8 +160,11 @@
       {% if briefing.waiting_on %}
         <ul class="briefing-list">
           {% for c in briefing.waiting_on %}
-            <li class="briefing-item">
-              <div class="briefing-item-desc">{{ c.description }}</div>
+            <li class="briefing-item" data-track="{{ c.track or 'unassigned' }}">
+              <div class="briefing-item-desc" title="{{ c.description }}">
+                {{ c.description|truncate(220, False, '…') }}
+                {% if c.track == 'code' %}<span class="source-chip track-chip-code" style="margin-left:0.35rem; background:#eef2ff; color:#3730a3; border-color:#c7d2fe;">💻 Code</span>{% elif c.track == 'non_code' %}<span class="source-chip track-chip-non-code" style="margin-left:0.35rem; background:#fef3c7; color:#92400e; border-color:#fde68a;">🤝 Non-Code</span>{% endif %}
+              </div>
               <div class="briefing-item-meta">
                 Delegated to <strong style="color:var(--color-text)">{{ c.owner }}</strong> · due {{ c.due_date or '—' }}
               </div>
@@ -151,7 +172,7 @@
                 <div class="evidence-block">
                   <details class="evidence-disclosure">
                     <summary><span>“ Source Quote</span></summary>
-                    <blockquote>{{ c.evidence }}</blockquote>
+                    <blockquote>{{ c.evidence|truncate(450, False, '…') }}</blockquote>
                   </details>
                 </div>
               {% endif %}
@@ -197,8 +218,11 @@
       {% if briefing.needs_clarification %}
         <ul class="briefing-list">
           {% for c in briefing.needs_clarification %}
-            <li class="briefing-item">
-              <div class="briefing-item-desc">{{ c.description }}</div>
+            <li class="briefing-item" data-track="{{ c.track or 'unassigned' }}">
+              <div class="briefing-item-desc" title="{{ c.description }}">
+                {{ c.description|truncate(220, False, '…') }}
+                {% if c.track == 'code' %}<span class="source-chip track-chip-code" style="margin-left:0.35rem; background:#eef2ff; color:#3730a3; border-color:#c7d2fe;">💻 Code</span>{% elif c.track == 'non_code' %}<span class="source-chip track-chip-non-code" style="margin-left:0.35rem; background:#fef3c7; color:#92400e; border-color:#fde68a;">🤝 Non-Code</span>{% endif %}
+              </div>
               <div class="briefing-item-meta" style="color:var(--color-urgent)">
                 Missing: {% if not c.owner %}<strong style="color:var(--color-urgent)">owner</strong>{% endif %}{% if not c.owner and not c.due_date %}, {% endif %}{% if not c.due_date %}<strong style="color:var(--color-urgent)">due date</strong>{% endif %}
               </div>
@@ -206,7 +230,7 @@
                 <div class="evidence-block">
                   <details class="evidence-disclosure">
                     <summary><span>“ Source Quote</span></summary>
-                    <blockquote>{{ c.evidence }}</blockquote>
+                    <blockquote>{{ c.evidence|truncate(450, False, '…') }}</blockquote>
                   </details>
                 </div>
               {% endif %}
@@ -232,5 +256,47 @@
   <div>
     <a href="{{ url_for('dashboard') }}" class="btn btn-outline">← Back to Cockpit</a>
   </div>
+
+  <script>
+    function setBriefingTrackFilter(track) {
+      document.querySelectorAll('.briefing-track-pill').forEach(pill => {
+        const isActive = pill.getAttribute('data-track-filter') === track;
+        if (isActive) {
+          pill.classList.remove('btn-outline');
+          pill.style.background = 'var(--color-text)';
+          pill.style.color = '#ffffff';
+          pill.style.borderColor = 'var(--color-text)';
+        } else {
+          pill.classList.add('btn-outline');
+          pill.style.background = '';
+          pill.style.color = '';
+          pill.style.borderColor = '';
+        }
+      });
+
+      let totalVisible = 0;
+      document.querySelectorAll('.lane-card').forEach(lane => {
+        const items = lane.querySelectorAll('li.briefing-item[data-track]');
+        let laneVis = 0;
+        items.forEach(item => {
+          const itemTrack = item.getAttribute('data-track') || 'unassigned';
+          const show = track === 'all' || itemTrack === track;
+          item.style.display = show ? '' : 'none';
+          if (show) laneVis += 1;
+        });
+        totalVisible += laneVis;
+        const countEl = lane.querySelector('.lane-count');
+        if (countEl) countEl.textContent = laneVis;
+      });
+
+      const hint = document.getElementById('briefing-track-hint');
+      if (hint) {
+        if (track === 'all') hint.textContent = 'Showing all deliverables';
+        else if (track === 'non_code') hint.textContent = `Showing ${totalVisible} non-code item(s) across lanes`;
+        else if (track === 'code') hint.textContent = `Showing ${totalVisible} code item(s) across lanes`;
+        else hint.textContent = `Showing ${totalVisible} unassigned item(s) across lanes`;
+      }
+    }
+  </script>
 {% endblock %}
 

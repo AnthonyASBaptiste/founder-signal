@@ -95,7 +95,7 @@ def login():
                 "Set FS_ADMIN_USER and FS_ADMIN_PASSWORD.",
                 "error",
             )
-            return render_template("login.html"), 500
+            return render_template("login.html"), 503
 
         if username == user.username and user.check_password(password):
             login_user(user, remember=True)
@@ -115,6 +115,11 @@ def logout():
     session.clear()
     flash("Signed out.", "info")
     return redirect(url_for("auth.login"))
+
+
+def is_auth_enabled() -> bool:
+    """Return True if single-founder web login credentials are configured."""
+    return _admin_user() is not None
 
 
 def _expected_api_token(app) -> str:
