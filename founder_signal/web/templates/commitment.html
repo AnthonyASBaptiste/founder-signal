@@ -51,13 +51,13 @@
   </div>
   {% endif %}
 
-  <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap:1.75rem; align-items:start">
+  <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap:1.75rem; align-items:start">
     <div class="card">
       <form method="post">
         <label for="field-description">Description</label>
         <textarea id="field-description" name="description" rows="3" required>{{ commitment.description }}</textarea>
 
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.85rem">
+        <div class="form-grid-2" style="gap:0.85rem">
           <div>
             <label for="field-owner-select">Assignee / Owner</label>
             <select id="field-owner-select" name="owner_select" onchange="toggleCustomOwner(this)">

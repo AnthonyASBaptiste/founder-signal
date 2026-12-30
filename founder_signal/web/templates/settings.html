@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 
 {% block content %}
-<div class="settings-container" style="max-width: 860px; margin: 2rem auto; padding: 0 1.5rem;">
+<div class="settings-container" style="max-width: 860px; margin: 0 auto;">
   <div style="margin-bottom: 2rem; border-bottom: 1px solid var(--color-border); padding-bottom: 1rem;">
     <h2 style="font-family: var(--font-serif); font-size: 1.85rem; margin: 0 0 0.5rem 0; color: var(--color-text);">Cockpit Settings</h2>
     <p style="color: var(--color-text-secondary); margin: 0; font-size: 0.95rem;">
@@ -30,7 +30,7 @@
       <div style="background: var(--color-bg); border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: 1.25rem; margin-bottom: 1.5rem;">
         <h4 style="font-size: 0.95rem; font-family: var(--font-serif); margin: 0 0 0.75rem 0; color: var(--color-text);">Key Contacts by Role</h4>
         
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 0.75rem;">
+        <div class="form-grid-2" style="margin-bottom: 0.75rem;">
           <div>
             <label for="setting-cofounder-name" style="display: block; font-size: 0.8rem; font-weight: 600; color: var(--color-text-secondary); margin-bottom: 0.25rem;">Co-Founder</label>
             <input type="text" id="setting-cofounder-name" name="cofounder_name" value="Tishana Simon" placeholder="Name" style="width: 100%; font-size: 0.85rem; padding: 0.5rem 0.65rem; border: 1px solid var(--color-border); border-radius: var(--radius-sm); margin-bottom: 0.4rem;">
@@ -53,7 +53,7 @@
       </div>
 
       <!-- Specific Text Lists -->
-      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin-bottom: 1.25rem;">
+      <div class="form-grid-2-wide" style="margin-bottom: 1.25rem;">
         <div>
           <label for="setting-vip-emails" style="display: block; font-weight: 600; font-size: 0.85rem; margin-bottom: 0.4rem; color: var(--color-text);">
             All VIP Email Addresses <span class="label-hint">(one per line)</span>
@@ -146,7 +146,7 @@
         </div>
       </div>
 
-      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin-bottom: 1.25rem;">
+      <div class="form-grid-2-wide" style="margin-bottom: 1.25rem;">
         <div>
           <label for="setting-discord-alerts-target" style="display: block; font-weight: 600; font-size: 0.85rem; margin-bottom: 0.4rem; color: var(--color-text);">
             Discord Alert Target

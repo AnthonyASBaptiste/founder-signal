@@ -12,15 +12,15 @@
     </div>
   {% else %}
     <div class="table-container">
-      <table>
+      <table class="log-table">
         <thead>
           <tr>
             <th>Filename</th>
             <th>Kind</th>
-            <th>Date Received</th>
-            <th>Date Processed</th>
+            <th class="col-nowrap">Date Received</th>
+            <th class="col-nowrap">Date Processed</th>
             <th>Status</th>
-            <th>Commitments</th>
+            <th>Items</th>
             <th>Source ID</th>
             <th>Error</th>
           </tr>
@@ -28,24 +28,24 @@
         <tbody>
           {% for log in logs %}
             <tr>
-              <td style="font-weight:500">{{ log.filename }}</td>
-              <td><span class="filter-pill" style="padding:0.15rem 0.6rem; font-size:0.75rem">{{ log.kind }}</span></td>
-              <td style="color:var(--color-text-secondary); font-variant-numeric:tabular-nums">{{ (log.received_at|string)[:10] if log.received_at else '—' }}</td>
-              <td style="color:var(--color-text-secondary); font-variant-numeric:tabular-nums">{{ (log.processed_at|string)[:16] if log.processed_at else '—' }}</td>
-              <td>
+              <td data-label="Filename" class="col-filename" style="font-weight:500">{{ log.filename }}</td>
+              <td data-label="Kind" class="col-nowrap"><span class="filter-pill" style="padding:0.15rem 0.6rem; font-size:0.75rem; min-height:24px">{{ log.kind }}</span></td>
+              <td data-label="Received" class="col-nowrap" style="color:var(--color-text-secondary); font-variant-numeric:tabular-nums">{{ (log.received_at|string)[:10] if log.received_at else '—' }}</td>
+              <td data-label="Processed" class="col-nowrap" style="color:var(--color-text-secondary); font-variant-numeric:tabular-nums">{{ (log.processed_at|string)[:16] if log.processed_at else '—' }}</td>
+              <td data-label="Status" class="col-nowrap">
                 <span class="badge" style="
                   {% if log.status == 'ok' %}color:var(--color-success); background:var(--color-success-surface); border:1px solid #bbf7d0;{% elif log.status == 'needs_transcription' %}color:var(--color-warning); background:var(--color-warning-surface); border:1px solid #fef3c7;{% else %}color:var(--color-error); background:var(--color-error-surface); border:1px solid #fecaca;{% endif %}
                 ">{{ log.status }}</span>
               </td>
-              <td style="font-variant-numeric:tabular-nums">{{ log.commitment_count }}</td>
-              <td>
+              <td data-label="Items" class="col-nowrap" style="font-variant-numeric:tabular-nums">{{ log.commitment_count }}</td>
+              <td data-label="Source ID" class="col-source-id">
                 {% if log.source_id %}
-                  <code style="font-size:0.8rem; color:var(--color-brand)">#{{ log.source_id }}</code>
+                  <code style="font-size:0.78rem; color:var(--color-brand)">#{{ log.source_id }}</code>
                 {% else %}
                   <span style="color:var(--color-text-muted); font-size:0.8125rem">—</span>
                 {% endif %}
               </td>
-              <td style="color:var(--color-error); font-size:0.8125rem">{{ log.error_message or '—' }}</td>
+              <td data-label="Error" class="col-error" style="color:var(--color-error); font-size:0.8125rem">{{ log.error_message or '—' }}</td>
             </tr>
           {% endfor %}
         </tbody>
