@@ -1,6 +1,6 @@
 # Founder Signal
 
-> **Version:** `v0.1.0` · **Default Branch:** `develop` · **Production Deploy Branch:** `main` (Vercel / Render)
+> **Version:** `v0.2.0` · **Default Branch:** `develop` · **Production Deploy Branch:** `main` (Vercel / Render)
 
 A specialist agent for founders who receive more information, requests, and opportunities than they have time to process.
 
